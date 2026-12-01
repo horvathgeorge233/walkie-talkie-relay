@@ -12,8 +12,8 @@
   "private": true,
   "scripts": {
     "start": "node server.js",
-    "test": "node test/smoke-test.js && node test/ws-stream-test.js && node test/static-code-test.js && node test/builtin-channel-test.js && node test/video-signaling-test.js"
+    "test": "node test/smoke-test.js && node test/ws-stream-test.js && node test/static-code-test.js && node test/builtin-channel-test.js && node test/video-signaling-test.js && node test/live-playback-test.js"
   },
   "type": "commonjs",
-  "version": "1.5.0"
+  "version": "1.6.0"
 }

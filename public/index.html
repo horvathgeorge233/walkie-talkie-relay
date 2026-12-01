@@ -32,6 +32,7 @@
   .code-input{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:18px;letter-spacing:.3em;text-transform:uppercase}
   .alert{margin-top:16px;border-radius:12px;background:#3d0a0a;color:#fca5a5;padding:10px 14px;font-size:14px;font-weight:600}
   .notice{margin-top:12px;border-radius:12px;background:var(--radio-panel-2);padding:10px 14px;font-size:14px;font-weight:600}
+  .soundbanner{margin-top:12px;border-radius:12px;background:#b45309;color:#fff;padding:14px;font-size:16px;font-weight:800;text-align:center;cursor:pointer;animation:pulse 1s ease-in-out infinite}
   .recent{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
   .chip{border:0;border-radius:99px;background:var(--radio-panel-2);color:var(--radio-text);padding:8px 14px;font-size:14px;font-weight:600;cursor:pointer}
   .chip.active{background:var(--ptt);color:#000}
@@ -94,7 +95,7 @@
   <div id="setup" class="radio">
     <div class="grille" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
     <div class="lcd">
-      <div class="small">Walkie Talkie Beta · v1.5 Beta · LIVE</div>
+      <div class="small">Walkie Talkie Beta · v1.6 Beta · LIVE</div>
       <div class="big">Press. Talk. They hear you — live.</div>
       <div class="sub">Works over the internet — no range limit.</div>
     </div>
@@ -184,6 +185,7 @@
 
     <div id="mic-error" class="alert hidden" role="alert"></div>
     <div id="notice" class="notice hidden"></div>
+    <div id="sound-banner" class="soundbanner hidden" role="button" tabindex="0">🔊 LIVE SOUND IS OFF — tap here so you can hear people talking live</div>
 
     <button id="ptt" type="button" aria-pressed="false">
       <span class="t1" id="ptt-title">HOLD TO TALK</span>
@@ -371,8 +373,9 @@ function enterChannel(code, callsign, name){
     // v1.2 live streaming state
     ws: null, wsOpen: false,
     liveStarting: false, liveActive: false, onGrant: null, onDeny: null,
-    capCtx: null, capNodes: null, sendRate: 16000,
+    capCtx: null, capNodes: null, sendRate: 16000, capWatchdog: null, lastChunkAt: 0,
     playCtx: null, playNextTime: 0, playRate: 16000, remoteStream: null,
+    playQueue: [], playBytes: 0,
     toneCtx: null,
     // v1.5 video state (created lazily by videoState())
     video: null,
@@ -387,6 +390,13 @@ function enterChannel(code, callsign, name){
   renderSwitcher();
   connectWs();
   syncNow();
+  // v1.6: try to start the live-playback audio context right away
+  // (joining was a tap, so it may start). If the phone keeps it locked
+  // — the usual case when the app auto-rejoins with no tap — show the
+  // tap-for-sound banner up front instead of silently swallowing the
+  // first live transmission like v1.2–v1.5 did.
+  ensurePlayCtx();
+  setTimeout(() => { if(S && !liveSoundReady()) showSoundBanner(); }, 700);
   S.pollTimer = setInterval(syncNow, 1200);
 }
 /* Channel switcher on the radio screen: one chip per remembered
@@ -417,6 +427,7 @@ function teardownRadio(){
   if(S.talkingTimer) clearInterval(S.talkingTimer);
   if(S.elapsedTimer) clearInterval(S.elapsedTimer);
   if(S.audio) S.audio.pause();
+  hideSoundBanner();
   S = null;
 }
 function switchToChannel(code, name){
@@ -474,10 +485,16 @@ function renderRadio(data){
   const status = $('lcd-status');
   const other = otherTalkingMember();
   if(S.recording){
-    status.innerHTML = '<span class="dot red live"></span><span style="color:#f87171">ON AIR · LIVE — ' + fmtDuration(S.elapsed) + '</span>';
+    // v1.6: never claim LIVE for a clip recording — say which it is.
+    status.innerHTML = S.liveActive
+      ? '<span class="dot red live"></span><span style="color:#f87171">ON AIR · LIVE — ' + fmtDuration(S.elapsed) + '</span>'
+      : '<span class="dot red live"></span><span style="color:#fbbf24">RECORDING A CLIP — not live · ' + fmtDuration(S.elapsed) + '</span>';
   } else if(other){
     status.innerHTML = '<span class="dot green live"></span><span></span>';
-    status.lastChild.textContent = other.callsign + ' is talking…';
+    const liveRemote = S.remoteStream && S.remoteStream !== S.callsign;
+    status.lastChild.textContent = liveRemote
+      ? other.callsign + ' is talking — LIVE' + (liveSoundReady() ? ' · you hear them now' : ' · tap 🔊 above for sound')
+      : other.callsign + ' is recording a clip…';
   } else {
     status.innerHTML = '<span style="opacity:.7">Channel clear</span>';
   }
@@ -512,7 +529,7 @@ function renderRadio(data){
     bubble.className = 'tx';
     const meta = document.createElement('div');
     meta.className = 'meta';
-    meta.textContent = tx.sender + ' · ' + fmtTime(tx.createdAt);
+    meta.textContent = tx.sender + ' · ' + fmtTime(tx.createdAt) + (tx.kind === 'voice' ? ' · recorded clip' : '');
     bubble.appendChild(meta);
     if(tx.kind === 'voice'){
       const btn = document.createElement('button');
@@ -638,6 +655,7 @@ function connectWs(){
       S.playRate = msg.sampleRate || 16000;
       S.playNextTime = 0;
       toneIncoming();
+      if(!liveSoundReady()) showSoundBanner(); // v1.6: warn BEFORE the audio is lost
       if(S.data) renderRadio(S.data); else updatePtt();
     }
     else if(msg.type === 'stream-end'){
@@ -664,14 +682,55 @@ function ensurePlayCtx(){
     const AC = window.AudioContext || window.webkitAudioContext;
     if(!AC) return null;
     try{ S.playCtx = new AC(); }catch(e){ return null; }
+    S.playCtx.onstatechange = () => {
+      if(S && S.playCtx && S.playCtx.state === 'running'){ hideSoundBanner(); flushPlayQueue(); }
+    };
   }
   if(S.playCtx.state === 'suspended') S.playCtx.resume().catch(() => {});
   return S.playCtx;
 }
+function liveSoundReady(){ return !!(S && S.playCtx && S.playCtx.state === 'running'); }
+function showSoundBanner(){ const el = $('sound-banner'); if(el) el.classList.remove('hidden'); }
+function hideSoundBanner(){ const el = $('sound-banner'); if(el) el.classList.add('hidden'); }
 function playLiveChunk(buf){
   if(!S || !S.autoplay) return;
   const ctx = ensurePlayCtx();
-  if(!ctx || ctx.state !== 'running') return; // audio not unlocked yet
+  if(ctx && ctx.state === 'running'){ scheduleLiveChunk(buf); return; }
+  // v1.6 ROOT-CAUSE FIX: on the receiving phone the playback
+  // AudioContext is often still locked (created outside a tap — e.g.
+  // the app auto-rejoined the channel and the listener never tapped).
+  // v1.2–v1.5 silently DROPPED every chunk in that state, so the
+  // listener heard nothing live and only got the saved clip after.
+  // Now: hold a few seconds of the incoming audio, show the
+  // tap-for-sound banner, and rejoin near-live the moment it unlocks.
+  S.playQueue.push(buf);
+  S.playBytes += buf.byteLength;
+  const capBytes = (S.playRate || 16000) * 2 * 3; // ~3 seconds of PCM16
+  while(S.playBytes > capBytes && S.playQueue.length > 1){
+    S.playBytes -= S.playQueue[0].byteLength;
+    S.playQueue.shift();
+  }
+  showSoundBanner();
+  if(S.data) renderRadio(S.data);
+}
+function flushPlayQueue(){
+  if(!S || !liveSoundReady()) return;
+  // Rejoin near-live: if a backlog built up while sound was locked,
+  // keep only the most recent ~0.8s so the listener hears what is
+  // being said NOW, not a stale replay.
+  const keepBytes = (S.playRate || 16000) * 2 * 0.8;
+  while(S.playQueue.length > 1 && S.playBytes > keepBytes){
+    S.playBytes -= S.playQueue[0].byteLength;
+    S.playQueue.shift();
+  }
+  const q = S.playQueue; S.playQueue = []; S.playBytes = 0;
+  S.playNextTime = 0;
+  q.forEach(scheduleLiveChunk);
+}
+function scheduleLiveChunk(buf){
+  if(!S) return;
+  const ctx = ensurePlayCtx();
+  if(!ctx || ctx.state !== 'running') return;
   const pcm = new Int16Array(buf);
   if(pcm.length === 0) return;
   const audioBuf = ctx.createBuffer(1, pcm.length, S.playRate || 16000);
@@ -709,6 +768,7 @@ function floatTo16(float32){
 }
 function stopCaptureNodes(){
   if(!S) return;
+  if(S.capWatchdog){ clearInterval(S.capWatchdog); S.capWatchdog = null; }
   if(S.capNodes){
     try{ S.capNodes.proc.disconnect(); }catch(e){}
     try{ S.capNodes.src.disconnect(); }catch(e){}
@@ -765,6 +825,7 @@ async function startLive(){
   const proc = capCtx.createScriptProcessor(2048, 1, 1);
   proc.onaudioprocess = ev => {
     if(!S || !S.liveActive) return;
+    S.lastChunkAt = Date.now();
     const input = ev.inputBuffer.getChannelData(0);
     const { pcm } = downsampleTo16k(input, capCtx.sampleRate);
     if(S.ws && S.wsOpen){ try{ S.ws.send(pcm.buffer); }catch(e){} }
@@ -772,7 +833,23 @@ async function startLive(){
   src.connect(proc);
   proc.connect(capCtx.destination); // required for the processor to run; it outputs silence-free passthrough at zero gain path
   S.capNodes = { src, proc };
+  S.lastChunkAt = 0;
   S.liveActive = true;
+  // v1.6 watchdog: if the capture context is stuck suspended, the
+  // processor never fires and we would stream silence while claiming
+  // to be live. Keep nudging resume(); if no audio has flowed after
+  // ~1.8s, end the transmission with an honest message instead.
+  const streamStartedAt = Date.now();
+  if(S.capWatchdog) clearInterval(S.capWatchdog);
+  S.capWatchdog = setInterval(() => {
+    if(!S || !S.liveActive) return;
+    if(S.capCtx && S.capCtx.state === 'suspended'){ try{ S.capCtx.resume(); }catch(e){} }
+    if(!S.lastChunkAt && Date.now() - streamStartedAt > 1800){
+      if(S.capWatchdog){ clearInterval(S.capWatchdog); S.capWatchdog = null; }
+      showNotice("The microphone didn't start — release the button and try again.");
+      stopLive();
+    }
+  }, 300);
   S.recording = true;
   S.startAt = Date.now();
   S.elapsed = 0;
@@ -893,14 +970,22 @@ function updatePtt(){
   btn.classList.toggle('recording', S.recording);
   btn.classList.toggle('busy', busy);
   btn.setAttribute('aria-pressed', S.recording ? 'true' : 'false');
-  title.textContent = S.recording ? 'TALKING…' : busy ? 'CHANNEL BUSY' : 'HOLD TO TALK';
+  title.textContent = S.recording ? (S.liveActive ? 'ON AIR · LIVE' : 'RECORDING A CLIP') : busy ? 'CHANNEL BUSY' : 'HOLD TO TALK';
   sub.textContent = S.recording
     ? (S.liveActive
         ? (S.mode === 'hold' ? 'Release to stop — they hear you live' : 'Tap again to stop')
-        : (S.mode === 'hold' ? 'Release to send' : 'Tap again to send'))
+        : (S.mode === 'hold' ? 'Not live — release to send this clip' : 'Not live — tap again to send this clip'))
     : S.sending ? 'Sending…'
     : (S.mode === 'hold' ? 'Press and hold while you talk' : 'Tap once to talk, tap again to send');
 }
+
+/* v1.6: the tap-for-sound banner — one real tap unlocks live playback
+ * (the document pointerdown handler also resumes the context; this
+ * click handler flushes whatever audio was held while it was locked). */
+$('sound-banner').addEventListener('click', () => {
+  const ctx = ensurePlayCtx();
+  if(ctx && ctx.state === 'running'){ hideSoundBanner(); flushPlayQueue(); }
+});
 
 const pttBtn = $('ptt');
 pttBtn.addEventListener('contextmenu', e => e.preventDefault());

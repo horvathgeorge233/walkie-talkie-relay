@@ -94,7 +94,7 @@ const videoMsgs = (c, type) => c.json.filter(m => m.type === type);
   // ---------- Static checks on the served client ----------
   console.log('client static checks (video UI)');
   const html = fs.readFileSync(CLIENT, 'utf8');
-  check('client is labeled v1.5 Beta', html.includes('v1.5 Beta'));
+  check('client is labeled v1.6 Beta', html.includes('v1.6 Beta'));
   check('client has a Video button', html.includes('id="video-btn"'));
   check('client has a CAMERA on/off toggle', html.includes('id="cam-btn"'));
   check('client has a MIC on/off toggle', html.includes('id="mic-btn"'));

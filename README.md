@@ -81,6 +81,24 @@ There is deliberately **no TURN server**, so on very strict networks a
 video connection can fail — the client reports "couldn't connect
 video" and push-to-talk keeps working. The client caps video at
 4 tiles (a small mesh), with per-person camera and mic on/off toggles.
+
+Since v1.6, the client fixes a silent live-audio failure on the
+receiving phone: the WebAudio playback context is created lazily and,
+when the app auto-rejoins a channel and the listener never taps, the
+phone can keep it locked (`suspended`) — v1.2–v1.5 then silently
+dropped every live chunk, so the listener only ever heard the saved
+clip afterwards. The v1.6 client now buffers up to ~3 s of incoming
+live audio while locked, shows a prominent "LIVE SOUND IS OFF — tap
+here" banner (on entering the channel and again when a transmission
+starts), and on tap unlocks and rejoins near-live (only the most
+recent ~0.8 s of backlog is played). A sender-side watchdog also ends
+a transmission with an honest message instead of streaming silence if
+the capture context never starts, and the UI now labels every
+transmission unmistakably: "ON AIR · LIVE" vs "RECORDING A CLIP",
+with saved voice rows tagged "recorded clip". No server or protocol
+change was needed — the relay already forwarded chunks live; the
+proof is in `test/live-playback-test.js`, which drives the real
+client in two headless browsers, including a locked-context receiver.
 | `/api/setTalking` | `{ code, callsign, talking }` | `{ ok: true }` |
 | `/api/renameChannel` | `{ code, callsign, name }` | `{ channel: { code, name } }` |
 | `/api/sendText` | `{ code, callsign, text }` | `{ id }` |
