@@ -1,8 +1,15 @@
 'use strict';
 /*
- * Walkie Talkie — standalone relay server (v1.3: STATIC channel codes).
+ * Walkie Talkie — standalone relay server (v1.4: built-in channel).
  * Node server (built-in http/fs + the `ws` package for WebSockets) so it
  * can deploy anywhere Node runs: Railway, Render, Fly.io, a home PC, etc.
+ *
+ * Since v1.4 the client ships with George's channel baked in (code
+ * EASN2N, name "Walkie Talkie"): a fresh install only asks for a name
+ * and lands straight in that channel — no code to type. The channel
+ * was renamed from "George & Marcita" via the renameChannel endpoint
+ * (a channel member can rename their channel). Separate channels with
+ * their own codes still work exactly as before.
  *
  * Channels are joined with a shareable 6-character code. Since v1.3 a
  * code is STATIC: clients remember their code (and channel name) on the
@@ -222,6 +229,25 @@ async function api(req, res, url) {
       members,
       transmissions,
     });
+  }
+
+  if (route === '/api/renameChannel') {
+    const code = normalizeCode(body.code);
+    const callsign = cleanStr(body.callsign, 1, 24);
+    const name = cleanStr(body.name, 1, 40);
+    if (code.length < 4 || code.length > 12) return sendJson(res, 400, { error: 'Enter the 6-character channel code.' });
+    if (!callsign) return sendJson(res, 400, { error: 'Enter your name first so people know who\'s talking.' });
+    if (!name) return sendJson(res, 400, { error: 'Give the channel a name (up to 40 characters).' });
+    const channel = findChannel(code);
+    if (!channel) return sendJson(res, 404, { error: 'Channel not found.' });
+    // Only someone who is actually on the channel may rename it.
+    if (!db.members[memberKey(code, callsign)]) {
+      return sendJson(res, 403, { error: 'Only a member of this channel can rename it.' });
+    }
+    channel.name = name;
+    touchMember(code, callsign);
+    saveDb();
+    return sendJson(res, 200, { channel: { code: channel.code, name: channel.name } });
   }
 
   if (route === '/api/setTalking') {

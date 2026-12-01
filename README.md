@@ -59,7 +59,20 @@ that exact code, with the `name` the rejoining client remembers
 name on the device and rejoin automatically, so a code never changes
 for the people who have it. Brand-new channels still get a random code
 from `createChannel`.
+
+Since v1.4, the client ships with George's **group channel baked in**
+(code `EASN2N`, renamed to "Walkie Talkie" with `renameChannel`): a
+fresh install enters only a name and lands straight in the group
+channel — everybody on it hears everybody, all at once. Alongside it,
+**private channels** give any two people a channel of their own (a
+fresh random code, e.g. "George & Dave"); traffic is scoped strictly
+per channel, so private audio/text never reaches the group channel or
+vice versa. The client keeps a "My channels" list (the built-in group
+channel plus every channel the device created or joined), remembers
+all of them, and offers a one-tap switcher; the last-used channel
+rejoins automatically on open.
 | `/api/setTalking` | `{ code, callsign, talking }` | `{ ok: true }` |
+| `/api/renameChannel` | `{ code, callsign, name }` | `{ channel: { code, name } }` |
 | `/api/sendText` | `{ code, callsign, text }` | `{ id }` |
 | `/api/sendVoice` | `{ code, callsign, dataBase64, mimeType, durationMs }` | `{ id }` |
 

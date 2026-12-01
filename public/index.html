@@ -34,6 +34,8 @@
   .notice{margin-top:12px;border-radius:12px;background:var(--radio-panel-2);padding:10px 14px;font-size:14px;font-weight:600}
   .recent{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
   .chip{border:0;border-radius:99px;background:var(--radio-panel-2);color:var(--radio-text);padding:8px 14px;font-size:14px;font-weight:600;cursor:pointer}
+  .chip.active{background:var(--ptt);color:#000}
+  .mc-label{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--radio-dim);margin-top:14px}
   .foot{margin-top:16px;padding:0 8px;text-align:center;font-size:14px;color:var(--radio-dim);line-height:1.5}
   /* radio screen */
   .lcd-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
@@ -87,7 +89,7 @@
   <div id="setup" class="radio">
     <div class="grille" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
     <div class="lcd">
-      <div class="small">Walkie Talkie Beta · v1.3 Beta · LIVE</div>
+      <div class="small">Walkie Talkie Beta · v1.4 Beta · LIVE</div>
       <div class="big">Press. Talk. They hear you — live.</div>
       <div class="sub">Works over the internet — no range limit.</div>
     </div>
@@ -96,11 +98,17 @@
     <input type="text" id="callsign" placeholder="e.g. George" maxlength="24" autocomplete="off">
 
     <div class="card">
-      <h2>Start a channel</h2>
-      <p>Make a channel for you and Marcita, then share its code with her.</p>
+      <h2>Join the Walkie Talkie channel</h2>
+      <p>The Walkie Talkie channel is built right into the app — no code to type. Just enter your name above and tap join.</p>
+      <button class="btn" id="builtin-btn" type="button">Join the Walkie Talkie channel</button>
+    </div>
+
+    <div class="card">
+      <h2>Start your own channel</h2>
+      <p>Want a separate channel of your own? Make one here, then share its code with whoever you want on it.</p>
       <label for="channel-name">Channel name</label>
-      <input type="text" id="channel-name" value="George &amp; Marcita" maxlength="40">
-      <button class="btn" id="create-btn" type="button">Create channel</button>
+      <input type="text" id="channel-name" value="Walkie Talkie" maxlength="40">
+      <button class="btn light" id="create-btn" type="button">Create channel</button>
     </div>
 
     <div class="card">
@@ -112,13 +120,13 @@
     </div>
 
     <div id="recent-wrap" class="hidden">
-      <label>Your channels</label>
+      <label>My channels</label>
       <div class="recent" id="recent"></div>
     </div>
 
     <div id="setup-error" class="alert hidden" role="alert"></div>
   </div>
-  <p class="foot" id="setup-foot">Everyone on a channel needs an internet connection. Your voice streams live while you hold the button — just like the old push-to-talk phones, chirp and all. And your channel code stays the same: the app remembers it, so you never have to re-enter it or re-send it after closing the app or restarting your phone.</p>
+  <p class="foot" id="setup-foot">Everyone on a channel needs an internet connection. Your voice streams live while you hold the button — just like the old push-to-talk phones, chirp and all. The Walkie Talkie channel is built in, and your app remembers your channel, so you never have to re-enter a code or re-send one after closing the app or restarting your phone.</p>
 
   <!-- ============================ RADIO ============================ -->
   <div id="radio" class="radio hidden">
@@ -135,6 +143,9 @@
       </div>
       <div class="status" id="lcd-status"><span style="opacity:.7">Channel clear</span></div>
     </div>
+
+    <div class="mc-label">My channels — tap to switch</div>
+    <div class="recent" id="switcher"></div>
 
     <div class="members" id="members" aria-label="People on this channel"></div>
     <div id="sync-error" class="alert hidden" role="alert">Connection lost. Check your internet — we'll keep trying.</div>
@@ -165,17 +176,32 @@
     </div>
 
     <div class="share hidden" id="share-panel">
-      <h3>Get Marcita on this channel</h3>
-      <ol>
-        <li>Share the app with her phone and open it.</li>
-        <li>She enters her name, then taps “Join with a code.”</li>
-        <li>She enters this code: <span class="code" id="share-code"></span></li>
+      <h3>Bring someone onto this channel</h3>
+      <ol id="share-steps-builtin">
+        <li>Send them the app and they install it — in the app, use the buttons below.</li>
+        <li>They open it and tap Allow for the microphone.</li>
+        <li>They type their name and tap “Join the Walkie Talkie channel” — the channel is built right in, no code to type.</li>
+        <li>They hold the big talk button to talk. That's it!</li>
       </ol>
-      <p><strong>This code stays the same.</strong> Once she joins, her app remembers it — she will not need a new code after closing the app or restarting her phone, and neither will you. No need to send the code again.</p>
+      <ol id="share-steps-code" class="hidden">
+        <li>Send them the app and they install it — in the app, use the buttons below.</li>
+        <li>They open it and tap Allow for the microphone, then type their name.</li>
+        <li>They tap “Join with a code” and enter this code: <span class="code" id="share-code"></span></li>
+        <li>They hold the big talk button to talk.</li>
+      </ol>
+      <p><strong>Your channel stays the same.</strong> Once someone joins, their app remembers the channel — nobody will need a new code after closing the app or restarting their phone, and neither will you.</p>
+      <div id="private-start">
+        <h3>Start a private channel</h3>
+        <p>The Walkie Talkie channel is the <strong>group channel</strong> — everybody on it hears everybody, all at once. A <strong>private channel</strong> is just you and one other person; nobody else can hear it.</p>
+        <label for="private-name">Their name</label>
+        <input type="text" id="private-name" placeholder="e.g. Dave" maxlength="24" autocomplete="off">
+        <button class="btn light" type="button" id="private-btn">Create private channel</button>
+        <p>In the app, “Pick a contact to invite” below also starts a fresh private channel for that contact automatically.</p>
+      </div>
       <button class="btn" type="button" id="copy-btn">Copy channel code</button>
       <button class="btn hidden" type="button" id="app-share-btn">Share invite…</button>
-      <button class="btn hidden" type="button" id="app-pick-btn">Pick a contact to invite</button>
-      <p class="hidden" id="app-share-note">In the app? Use the buttons above to send the app link and this code straight to a contact.</p>
+      <button class="btn hidden" type="button" id="app-pick-btn">Pick a contact — private invite</button>
+      <p class="hidden" id="app-share-note">In the app? “Share invite…” sends an invite for this channel. “Pick a contact” starts a brand-new private channel just for you and that person, and sends them its code.</p>
     </div>
   </div>
 
@@ -187,6 +213,12 @@
  * (relative /api/... paths), so this exact page can be wrapped in the APK
  * pointed at the public server URL later. */
 const LS = { callsign:'wt_callsign', session:'wt_session', recent:'wt_recent', autoplay:'wt_autoplay', mode:'wt_mode' };
+/* v1.4: George's channel is baked into the app. A fresh install only
+ * asks for a name, then lands straight in this channel — no code to
+ * type. (The code still exists under the hood, and separate channels
+ * with their own codes work as before.) */
+const DEFAULT_CODE = 'EASN2N';
+const DEFAULT_NAME = 'Walkie Talkie';
 function load(key, fallback){ try{ const r = localStorage.getItem(key); return r ? JSON.parse(r) : fallback; }catch(e){ return fallback; } }
 function save(key, v){ try{ localStorage.setItem(key, JSON.stringify(v)); }catch(e){} }
 function $(id){ return document.getElementById(id); }
@@ -207,29 +239,35 @@ async function api(action, args){
 const setupEl = $('setup'), radioEl = $('radio');
 let session = load(LS.session, null);
 
-$('callsign').value = load(LS.callsign, 'George');
+$('callsign').value = load(LS.callsign, '');
 
 function showSetupError(msg){ const el = $('setup-error'); el.textContent = msg; el.classList.remove('hidden'); }
 function hideSetupError(){ $('setup-error').classList.add('hidden'); }
 
+/* My channels: the built-in Walkie Talkie group channel is always
+ * first; every other channel this device has created or joined is
+ * remembered in localStorage (v1.3 static codes make them permanent). */
+function myChannels(){
+  const list = [{ code: DEFAULT_CODE, name: DEFAULT_NAME }];
+  load(LS.recent, []).forEach(r => { if(r && r.code && r.code !== DEFAULT_CODE) list.push(r); });
+  return list;
+}
 function renderRecent(){
-  const recent = load(LS.recent, []);
   const wrap = $('recent-wrap'), box = $('recent');
   box.innerHTML = '';
-  if(!recent.length){ wrap.classList.add('hidden'); return; }
   wrap.classList.remove('hidden');
-  recent.forEach(r => {
+  myChannels().forEach(r => {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'chip';
     b.textContent = r.name + ' · ' + r.code;
     b.setAttribute('aria-label', 'Rejoin ' + r.name + ', code ' + r.code);
-    b.onclick = () => doJoin(r.code);
+    b.onclick = () => { if(r.code === DEFAULT_CODE) doBuiltinJoin(); else doJoin(r.code); };
     box.appendChild(b);
   });
 }
 function rememberChannel(code, name){
   const recent = load(LS.recent, []);
-  save(LS.recent, [{code, name}].concat(recent.filter(r => r.code !== code)).slice(0, 4));
+  save(LS.recent, [{code, name}].concat(recent.filter(r => r.code !== code)).slice(0, 12));
 }
 function myCallsign(){
   const cs = $('callsign').value.trim();
@@ -267,6 +305,21 @@ async function doJoin(code){
   }catch(e){ showSetupError(e.message || 'Could not join that channel.'); }
   btn.disabled = false; btn.textContent = 'Join channel';
 }
+async function doBuiltinJoin(){
+  hideSetupError();
+  const cs = myCallsign(); if(!cs) return;
+  const btn = $('builtin-btn'); btn.disabled = true; btn.textContent = 'Joining…';
+  try{
+    // The built-in channel: join-or-claim brings it back under this
+    // exact code with this name if the relay ever lost it.
+    const data = await api('joinChannel', { code: DEFAULT_CODE, callsign: cs, name: DEFAULT_NAME });
+    save(LS.callsign, cs);
+    rememberChannel(data.channel.code, data.channel.name);
+    enterChannel(data.channel.code, cs, data.channel.name);
+  }catch(e){ showSetupError(e.message || 'Could not join the Walkie Talkie channel.'); }
+  btn.disabled = false; btn.textContent = 'Join the Walkie Talkie channel';
+}
+$('builtin-btn').onclick = doBuiltinJoin;
 $('create-btn').onclick = doCreate;
 $('join-btn').onclick = () => doJoin();
 $('join-code').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase(); });
@@ -301,24 +354,54 @@ function enterChannel(code, callsign, name){
   };
   $('lcd-code').textContent = code;
   $('share-code').textContent = code;
+  const isBuiltin = code === DEFAULT_CODE;
+  $('share-steps-builtin').classList.toggle('hidden', !isBuiltin);
+  $('share-steps-code').classList.toggle('hidden', isBuiltin);
   $('lcd-you').textContent = 'You: ' + callsign;
   updateModeBtn(); updateAutoplayBtn();
+  renderSwitcher();
   connectWs();
   syncNow();
   S.pollTimer = setInterval(syncNow, 1200);
 }
+/* Channel switcher on the radio screen: one chip per remembered
+ * channel; tapping one leaves the current channel's radio state and
+ * rejoins the tapped channel (join-or-claim makes it instant). */
+function renderSwitcher(){
+  const box = $('switcher');
+  if(!box) return;
+  box.innerHTML = '';
+  myChannels().forEach(r => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (S && r.code === S.code ? ' active' : '');
+    b.textContent = r.name;
+    b.setAttribute('aria-label', 'Switch to ' + r.name);
+    b.onclick = () => switchToChannel(r.code, r.name);
+    box.appendChild(b);
+  });
+}
+function teardownRadio(){
+  if(!S) return;
+  clearInterval(S.pollTimer);
+  if(S.ws){ try{ S.ws.close(); }catch(e){} S.ws = null; S.wsOpen = false; }
+  stopCaptureNodes();
+  if(S.playCtx){ try{ S.playCtx.close(); }catch(e){} S.playCtx = null; }
+  if(S.stream) S.stream.getTracks().forEach(t => t.stop());
+  if(S.talkingTimer) clearInterval(S.talkingTimer);
+  if(S.elapsedTimer) clearInterval(S.elapsedTimer);
+  if(S.audio) S.audio.pause();
+  S = null;
+}
+function switchToChannel(code, name){
+  if(!S || code === S.code) return;
+  const cs = S.callsign;
+  teardownRadio();
+  enterChannel(code, cs, name);
+}
+
 function leaveChannel(){
-  if(S){
-    clearInterval(S.pollTimer);
-    if(S.ws){ try{ S.ws.close(); }catch(e){} S.ws = null; S.wsOpen = false; }
-    stopCaptureNodes();
-    if(S.playCtx){ try{ S.playCtx.close(); }catch(e){} S.playCtx = null; }
-    if(S.stream) S.stream.getTracks().forEach(t => t.stop());
-    if(S.talkingTimer) clearInterval(S.talkingTimer);
-    if(S.elapsedTimer) clearInterval(S.elapsedTimer);
-    if(S.audio) S.audio.pause();
-    S = null;
-  }
+  teardownRadio();
   session = null;
   save(LS.session, null);
   radioEl.classList.add('hidden');
@@ -340,6 +423,7 @@ async function syncNow(){
       session = { code: S.code, callsign: S.callsign, name: S.name };
       save(LS.session, session);
       rememberChannel(S.code, S.name);
+      renderSwitcher();
     }
     S.data = data;
     renderRadio(data);
@@ -832,6 +916,26 @@ $('copy-btn').onclick = () => {
     }).catch(() => {});
   }
 };
+/* Start a private channel for one person: a fresh channel with its own
+ * random code, named "<you> & <them>". We switch straight onto it, so
+ * the Share panel (and its code) now points at the private channel;
+ * the group channel stays one tap away under My channels. */
+async function doPrivateCreate(){
+  if(!S) return;
+  const who = $('private-name').value.trim();
+  if(!who){ showNotice("Type the other person's name first, then create the private channel."); return; }
+  const btn = $('private-btn'); btn.disabled = true; btn.textContent = 'Creating…';
+  try{
+    const name = (S.callsign + ' & ' + who).slice(0, 40);
+    const data = await api('createChannel', { name, callsign: S.callsign });
+    rememberChannel(data.channel.code, data.channel.name);
+    $('private-name').value = '';
+    switchToChannel(data.channel.code, data.channel.name);
+    showNotice('Private channel "' + data.channel.name + '" created — you are on it now. Send ' + who + ' its code with the share buttons above, or tap back to the group channel under My channels.');
+  }catch(e){ showNotice(e.message || 'Could not create the private channel.'); }
+  btn.disabled = false; btn.textContent = 'Create private channel';
+}
+$('private-btn').onclick = doPrivateCreate;
 // Native app bridge — only present inside the Walkie Talkie Android app.
 // Share invite: opens the phone's share sheet with the app link + code.
 // Pick a contact: opens the system contact picker, then a text message
@@ -843,6 +947,18 @@ if(window.AndroidWT){
 }
 $('app-share-btn').onclick = () => { if(S && window.AndroidWT) window.AndroidWT.shareInvite(S.code, S.callsign); };
 $('app-pick-btn').onclick = () => { if(S && window.AndroidWT) window.AndroidWT.pickContactInvite(S.code, S.callsign); };
+/* Called by the Android app after "Pick a contact" created a fresh
+ * private channel for that contact: remember it so it shows up under
+ * My channels here too, ready to tap into when they join. */
+window.WT_onPrivateInvite = function(code, name){
+  if(!code) return;
+  rememberChannel(code, name || 'Private channel');
+  renderRecent();
+  if(S){
+    renderSwitcher();
+    showNotice('Private channel "' + (name || code) + '" created for your contact — find it under My channels whenever you want it.');
+  }
+};
 $('leave-btn').onclick = leaveChannel;
 
 $('text-form').addEventListener('submit', async e => {
