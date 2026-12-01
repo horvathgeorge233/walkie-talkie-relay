@@ -229,6 +229,10 @@ async function waitFor(fn, timeoutMs, label) {
     wipeDataDir();
     child = await startServer();
     console.log('server restarted with a WIPED data dir');
+    const groupAnon = await post('/api/syncChannel', { code: GROUP_CODE, callsign: 'NewGuy' });
+    check('after wipe: GROUP channel restored as "Walkie Talkie" even when the sync passes NO name',
+      groupAnon.status === 200 && groupAnon.data.channel.name === GROUP_NAME,
+      JSON.stringify(groupAnon.data && groupAnon.data.channel));
     const privBack = await post('/api/joinChannel', { code: pCode, callsign: 'Dave', name: 'George & Dave' });
     check('after wipe: PRIVATE channel restored under the same code',
       privBack.status === 200 && privBack.data.channel.code === pCode && privBack.data.claimed === true,

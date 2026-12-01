@@ -129,10 +129,18 @@ function findChannel(code) {
 // when it is missing (e.g. the relay restarted and lost its database).
 // The rejoining member supplies the channel name they remember; without
 // one we fall back to a neutral name. Returns the channel.
+// v1.4/v1.5: George's built-in channel is baked into the app. The
+// relay has no persistent volume yet, so after a restart the channel
+// is re-claimed by whoever syncs first — if that sync passes no name,
+// the built-in channel must still come back as "Walkie Talkie",
+// never the generic fallback.
+const BUILTIN_CHANNEL = { code: 'EASN2N', name: 'Walkie Talkie' };
+
 function claimChannel(code, rawName) {
   const existing = findChannel(code);
   if (existing) return existing;
-  const name = cleanStr(rawName, 1, 40) || 'My Channel';
+  const fallback = code === BUILTIN_CHANNEL.code ? BUILTIN_CHANNEL.name : 'My Channel';
+  const name = cleanStr(rawName, 1, 40) || fallback;
   db.channels[code] = { code, name, createdAt: Date.now(), claimed: true };
   return db.channels[code];
 }
