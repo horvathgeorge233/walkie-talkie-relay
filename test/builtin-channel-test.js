@@ -112,7 +112,7 @@ async function waitFor(fn, timeoutMs, label) {
   const html = fs.readFileSync(CLIENT, 'utf8');
   check('client has the built-in group code baked in', html.includes("DEFAULT_CODE = 'EASN2N'"));
   check('client has the built-in group name baked in', html.includes("DEFAULT_NAME = 'Walkie Talkie'"));
-  check('client is labeled v1.4 Beta', html.includes('v1.4 Beta'));
+  check('client carries a Beta version label', /Walkie Talkie Beta · v1\.\d+ Beta · LIVE/.test(html));
   check('client has the one-tap built-in join (doBuiltinJoin)', html.includes('function doBuiltinJoin()'));
   check('client has the My-channels switcher', html.includes('id="switcher"') && html.includes('function renderSwitcher()'));
   check('client has the private-invite callback hook (WT_onPrivateInvite)', html.includes('WT_onPrivateInvite'));

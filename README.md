@@ -71,6 +71,16 @@ vice versa. The client keeps a "My channels" list (the built-in group
 channel plus every channel the device created or joined), remembers
 all of them, and offers a one-tap switcher; the last-used channel
 rejoins automatically on open.
+
+Since v1.5, channels also carry **video chat**: the WebSocket relays
+WebRTC signaling (`video-join`/`video-leave` broadcasts and targeted
+`video-offer`/`video-answer`/`video-ice`/`video-decline` messages,
+size-capped, `from` set by the server), while the camera/mic media
+flows directly between phones using Google's public STUN server.
+There is deliberately **no TURN server**, so on very strict networks a
+video connection can fail — the client reports "couldn't connect
+video" and push-to-talk keeps working. The client caps video at
+4 tiles (a small mesh), with per-person camera and mic on/off toggles.
 | `/api/setTalking` | `{ code, callsign, talking }` | `{ ok: true }` |
 | `/api/renameChannel` | `{ code, callsign, name }` | `{ channel: { code, name } }` |
 | `/api/sendText` | `{ code, callsign, text }` | `{ id }` |

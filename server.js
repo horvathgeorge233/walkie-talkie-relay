@@ -1,8 +1,16 @@
 'use strict';
 /*
- * Walkie Talkie — standalone relay server (v1.4: built-in channel).
+ * Walkie Talkie — standalone relay server (v1.5: video chat signaling).
  * Node server (built-in http/fs + the `ws` package for WebSockets) so it
  * can deploy anywhere Node runs: Railway, Render, Fly.io, a home PC, etc.
+ *
+ * Since v1.5 the WebSocket also relays WebRTC signaling for video chat
+ * (video-join / video-leave broadcasts, and targeted video-offer /
+ * video-answer / video-ice / video-decline messages between two channel
+ * members). The server never touches media: camera/mic streams flow
+ * peer-to-peer between phones (Google's public STUN helps them find
+ * each other; there is no TURN server, so on very strict networks a
+ * video connection can fail while push-to-talk keeps working).
  *
  * Since v1.4 the client ships with George's channel baked in (code
  * EASN2N, name "Walkie Talkie"): a fresh install only asks for a name
@@ -389,6 +397,21 @@ function channelStreamOwner(code) {
   }
   return null;
 }
+// v1.5 video signaling: send a JSON message to every socket of ONE
+// named member of a channel (except the sender's own socket).
+function sendToMember(code, callsign, except, obj) {
+  for (const client of liveSockets) {
+    if (client.code !== code || client.callsign !== callsign || client === except) continue;
+    wsSend(client, obj);
+  }
+}
+function validSignalPayload(v, maxJsonLen) {
+  if (typeof v === 'string') return v.length <= maxJsonLen;
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    try { return JSON.stringify(v).length <= maxJsonLen; } catch (e) { return false; }
+  }
+  return false;
+}
 function makeWav(pcm, sampleRate) {
   const header = Buffer.alloc(44);
   header.write('RIFF', 0); header.writeUInt32LE(36 + pcm.length, 4); header.write('WAVE', 8);
@@ -455,6 +478,28 @@ function handleWsMessage(client, data, isBinary) {
     broadcastToChannel(client.code, client, { type: 'talking', callsign: client.callsign, talking: true });
   } else if (msg.type === 'talk-end') {
     endStream(client, true);
+  } else if (msg.type === 'video-join' || msg.type === 'video-leave') {
+    // Video presence: tell the rest of the channel (only) that this
+    // member entered or left video, so they can offer / clean up.
+    broadcastToChannel(client.code, client, { type: msg.type, from: client.callsign });
+  } else if (msg.type === 'video-offer' || msg.type === 'video-answer' ||
+             msg.type === 'video-ice' || msg.type === 'video-decline' ||
+             msg.type === 'video-end') {
+    // Targeted WebRTC signaling between two members of this channel.
+    // sdp travels as {type, sdp} and candidate as an ICE candidate
+    // object (or null) — accept strings or plain objects, size-capped.
+    const to = typeof msg.to === 'string' ? msg.to.trim() : '';
+    if (!to || to.length > 24 || to === client.callsign) return;
+    const out = { type: msg.type, from: client.callsign };
+    if (msg.type === 'video-offer' || msg.type === 'video-answer') {
+      if (!validSignalPayload(msg.sdp, 65536)) return;
+      out.sdp = msg.sdp;
+    }
+    if (msg.type === 'video-ice') {
+      if (msg.candidate !== null && !validSignalPayload(msg.candidate, 8192)) return;
+      out.candidate = msg.candidate;
+    }
+    sendToMember(client.code, to, client, out);
   }
 }
 
@@ -462,7 +507,12 @@ const wss = new WebSocketServer({ noServer: true });
 wss.on('connection', (ws, req, client) => {
   liveSockets.add(client);
   ws.on('message', (data, isBinary) => handleWsMessage(client, data, isBinary));
-  const drop = () => { endStream(client, true); liveSockets.delete(client); };
+  const drop = () => {
+    endStream(client, true);
+    liveSockets.delete(client);
+    // If this member was in a video session, their tiles must go away.
+    broadcastToChannel(client.code, client, { type: 'video-leave', from: client.callsign });
+  };
   ws.on('close', drop);
   ws.on('error', drop);
   wsSend(client, { type: 'hello', callsign: client.callsign, code: client.code });

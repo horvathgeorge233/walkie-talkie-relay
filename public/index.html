@@ -79,6 +79,11 @@
   .share ol{margin:8px 0 0;padding-left:20px;color:var(--radio-dim);line-height:1.6}
   .share .code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:16px;font-weight:700;letter-spacing:.2em;color:var(--radio-text)}
   .share .btn{width:auto;padding:10px 16px;font-size:14px}
+  #video-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+  .vtile{position:relative;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:3/4}
+  .vtile video{width:100%;height:100%;object-fit:cover;display:block}
+  .vtile .vname{position:absolute;left:8px;bottom:6px;font-size:12px;font-weight:700;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.85)}
+  .vtile.me video{transform:scaleX(-1)}
   .hidden{display:none}
 </style>
 </head>
@@ -89,7 +94,7 @@
   <div id="setup" class="radio">
     <div class="grille" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
     <div class="lcd">
-      <div class="small">Walkie Talkie Beta · v1.4 Beta · LIVE</div>
+      <div class="small">Walkie Talkie Beta · v1.5 Beta · LIVE</div>
       <div class="big">Press. Talk. They hear you — live.</div>
       <div class="sub">Works over the internet — no range limit.</div>
     </div>
@@ -150,6 +155,23 @@
     <div class="members" id="members" aria-label="People on this channel"></div>
     <div id="sync-error" class="alert hidden" role="alert">Connection lost. Check your internet — we'll keep trying.</div>
 
+    <div id="video-area" class="hidden">
+      <div class="mc-label">Video — up to 4 people at a time</div>
+      <div id="video-prompt" class="notice hidden">
+        <span id="video-prompt-text"></span>
+        <div class="controls">
+          <button type="button" id="video-accept-btn">Join video</button>
+          <button type="button" id="video-decline-btn">Not now</button>
+        </div>
+      </div>
+      <div id="video-grid"></div>
+      <div class="controls hidden" id="video-toggles">
+        <button type="button" id="cam-btn">Camera: On</button>
+        <button type="button" id="mic-btn">Mic: On</button>
+        <button type="button" id="video-end-btn" class="leave">End video</button>
+      </div>
+    </div>
+
     <div class="feed" id="feed" aria-label="Transmissions"></div>
 
     <form class="textform" id="text-form">
@@ -170,6 +192,7 @@
 
     <div class="controls">
       <button type="button" id="mode-btn">Mode: Hold to talk</button>
+      <button type="button" id="video-btn">Video: Off</button>
       <button type="button" id="autoplay-btn" aria-pressed="true">Auto-play voice: On</button>
       <button type="button" id="share-btn" aria-expanded="false">Share channel</button>
       <button type="button" id="leave-btn" class="leave">Leave</button>
@@ -351,6 +374,8 @@ function enterChannel(code, callsign, name){
     capCtx: null, capNodes: null, sendRate: 16000,
     playCtx: null, playNextTime: 0, playRate: 16000, remoteStream: null,
     toneCtx: null,
+    // v1.5 video state (created lazily by videoState())
+    video: null,
   };
   $('lcd-code').textContent = code;
   $('share-code').textContent = code;
@@ -358,7 +383,7 @@ function enterChannel(code, callsign, name){
   $('share-steps-builtin').classList.toggle('hidden', !isBuiltin);
   $('share-steps-code').classList.toggle('hidden', isBuiltin);
   $('lcd-you').textContent = 'You: ' + callsign;
-  updateModeBtn(); updateAutoplayBtn();
+  updateModeBtn(); updateAutoplayBtn(); updateVideoButtons();
   renderSwitcher();
   connectWs();
   syncNow();
@@ -383,6 +408,7 @@ function renderSwitcher(){
 }
 function teardownRadio(){
   if(!S) return;
+  if(S.video) stopVideo(true);
   clearInterval(S.pollTimer);
   if(S.ws){ try{ S.ws.close(); }catch(e){} S.ws = null; S.wsOpen = false; }
   stopCaptureNodes();
@@ -622,6 +648,9 @@ function connectWs(){
     }
     else if(msg.type === 'talking'){
       if(S.data) renderRadio(S.data);
+    }
+    else if(msg.type.indexOf('video-') === 0){
+      handleVideoMessage(msg);
     }
   };
 }
@@ -891,6 +920,214 @@ pttBtn.addEventListener('click', () => {
   if(!S || S.mode !== 'tap') return;
   if(S.recording) stopRecording(); else startRecording();
 });
+
+/* ------------------------------- Video (v1.5) -------------------------------
+ * Video chat over the SAME WebSocket: the relay only passes signaling
+ * (join/leave + offers/answers/ICE) between channel members — camera
+ * and mic media flow phone-to-phone via WebRTC. STUN only (Google's
+ * public server), NO TURN: on very strict networks a video link can
+ * fail, and we say "couldn't connect video" plainly instead of hanging.
+ * Who offers: for any pair, the callsign that sorts FIRST sends the
+ * offer, so the two sides never offer at once. Tiles are capped at
+ * VIDEO_MAX_TILES (you + 3 others) — a small mesh, labeled in the UI. */
+const VIDEO_MAX_TILES = 4;
+const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+
+function videoState(){
+  if(!S) return null;
+  if(!S.video) S.video = { active:false, stream:null, localTile:null, peers:{}, inVideo:{}, declined:{}, camOn:true, micOn:true, promptFrom:null };
+  return S.video;
+}
+function wsSignal(obj){ if(S && S.ws && S.wsOpen){ try{ S.ws.send(JSON.stringify(obj)); }catch(e){} } }
+function updateVideoButtons(){
+  const V = S ? S.video : null;
+  const on = !!(V && V.active);
+  $('video-btn').textContent = 'Video: ' + (on ? 'On' : 'Off');
+  $('video-toggles').classList.toggle('hidden', !on);
+  if(V){
+    $('cam-btn').textContent = 'Camera: ' + (V.camOn ? 'On' : 'Off');
+    $('mic-btn').textContent = 'Mic: ' + (V.micOn ? 'On' : 'Off');
+  }
+}
+function addTileEl(name, stream, isMe){
+  const tile = document.createElement('div');
+  tile.className = 'vtile' + (isMe ? ' me' : '');
+  const v = document.createElement('video');
+  v.autoplay = true;
+  v.setAttribute('playsinline', '');
+  if(isMe) v.muted = true;
+  v.srcObject = stream;
+  const label = document.createElement('div');
+  label.className = 'vname';
+  label.textContent = name + (isMe ? ' (you)' : '');
+  tile.appendChild(v);
+  tile.appendChild(label);
+  $('video-grid').appendChild(tile);
+  return tile;
+}
+function closePeer(name){
+  const V = videoState(); if(!V) return;
+  const p = V.peers[name];
+  if(p){
+    try{ p.pc.close(); }catch(e){}
+    if(p.tile) p.tile.remove();
+    delete V.peers[name];
+  }
+}
+function ensurePeer(name){
+  const V = videoState(); if(!V || !V.stream) return null;
+  if(V.peers[name]) return V.peers[name];
+  if(Object.keys(V.peers).length + 1 >= VIDEO_MAX_TILES) return null; // +1 = own tile
+  const pc = new RTCPeerConnection(RTC_CONFIG);
+  const peer = { pc, tile: null };
+  V.peers[name] = peer;
+  V.stream.getTracks().forEach(t => { try{ pc.addTrack(t, V.stream); }catch(e){} });
+  pc.onicecandidate = e => {
+    wsSignal({ type:'video-ice', to:name, candidate: e.candidate ? e.candidate.toJSON() : null });
+  };
+  pc.ontrack = e => {
+    if(e.streams && e.streams[0]){
+      if(!peer.tile) peer.tile = addTileEl(name, e.streams[0], false);
+      else peer.tile.querySelector('video').srcObject = e.streams[0];
+    }
+  };
+  pc.oniceconnectionstatechange = () => {
+    if(pc.iceConnectionState === 'failed'){
+      showNotice("Couldn't connect video with " + name + " — your networks may be too strict for a direct video link. Push-to-talk still works.");
+      closePeer(name);
+    } else if(pc.iceConnectionState === 'closed'){
+      closePeer(name);
+    }
+  };
+  return peer;
+}
+async function offerTo(name){
+  const V = videoState(); if(!V || !V.active) return;
+  const peer = ensurePeer(name);
+  if(!peer){ showNotice('Video is full — up to ' + VIDEO_MAX_TILES + ' people at a time.'); return; }
+  try{
+    const offer = await peer.pc.createOffer();
+    await peer.pc.setLocalDescription(offer);
+    wsSignal({ type:'video-offer', to:name, sdp: peer.pc.localDescription });
+  }catch(e){ /* a later join or retry can re-offer */ }
+}
+function showVideoPrompt(from){
+  const V = videoState(); if(!V) return;
+  V.promptFrom = from;
+  $('video-prompt-text').textContent = from + ' is on video. Join with your camera?';
+  $('video-area').classList.remove('hidden');
+  $('video-prompt').classList.remove('hidden');
+}
+function hideVideoPrompt(){
+  const V = videoState(); if(V) V.promptFrom = null;
+  $('video-prompt').classList.add('hidden');
+  if(V && !V.active) $('video-area').classList.add('hidden');
+}
+async function startVideo(){
+  const V = videoState(); if(!V || V.active) return;
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof RTCPeerConnection === 'undefined'){
+    showNotice("This device or browser can't do video chat. Push-to-talk still works.");
+    return;
+  }
+  let stream = null;
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+  }catch(e){
+    showNotice('Video needs camera and microphone permission. Allow both, then tap Video again — push-to-talk still works either way.');
+    return;
+  }
+  if(!S || S.video !== V) { stream.getTracks().forEach(t => t.stop()); return; } // channel changed meanwhile
+  V.stream = stream;
+  V.active = true;
+  V.camOn = true;
+  V.micOn = true;
+  $('video-area').classList.remove('hidden');
+  hideVideoPrompt();
+  V.localTile = addTileEl(S.callsign, stream, true);
+  updateVideoButtons();
+  wsSignal({ type:'video-join' });
+  // Members already in video that sort AFTER us get our offer; the
+  // rest will offer to us when they see our join (same rule both ways).
+  Object.keys(V.inVideo).forEach(name => { if(S.callsign < name) offerTo(name); });
+}
+function stopVideo(silent){
+  const V = videoState(); if(!V) return;
+  Object.keys(V.peers).forEach(closePeer);
+  if(V.stream){ V.stream.getTracks().forEach(t => t.stop()); V.stream = null; }
+  if(V.localTile){ V.localTile.remove(); V.localTile = null; }
+  const wasActive = V.active;
+  V.active = false;
+  V.inVideo = {};
+  V.declined = {};
+  $('video-grid').innerHTML = '';
+  $('video-area').classList.add('hidden');
+  hideVideoPrompt();
+  updateVideoButtons();
+  if(wasActive && !silent) wsSignal({ type:'video-leave' });
+}
+async function handleVideoMessage(msg){
+  const V = videoState(); if(!V) return;
+  const from = msg.from;
+  if(!from || from === S.callsign) return;
+  if(msg.type === 'video-join'){
+    V.inVideo[from] = true;
+    if(V.active){ if(S.callsign < from) offerTo(from); }
+    else if(!V.declined[from]) showVideoPrompt(from);
+  }
+  else if(msg.type === 'video-leave' || msg.type === 'video-end'){
+    delete V.inVideo[from];
+    delete V.declined[from];
+    closePeer(from);
+    if(V.promptFrom === from) hideVideoPrompt();
+  }
+  else if(msg.type === 'video-decline'){
+    showNotice(from + " didn't join video.");
+  }
+  else if(msg.type === 'video-offer'){
+    V.inVideo[from] = true;
+    if(!V.active){
+      if(!V.declined[from]) showVideoPrompt(from);
+      return;
+    }
+    const peer = ensurePeer(from);
+    if(!peer){ showNotice('Video is full — up to ' + VIDEO_MAX_TILES + ' people at a time.'); return; }
+    try{
+      await peer.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+      const answer = await peer.pc.createAnswer();
+      await peer.pc.setLocalDescription(answer);
+      wsSignal({ type:'video-answer', to:from, sdp: peer.pc.localDescription });
+    }catch(e){ closePeer(from); }
+  }
+  else if(msg.type === 'video-answer'){
+    const peer = V.peers[from]; if(!peer) return;
+    try{ await peer.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)); }catch(e){}
+  }
+  else if(msg.type === 'video-ice'){
+    const peer = V.peers[from]; if(!peer) return;
+    try{ await peer.pc.addIceCandidate(msg.candidate ? new RTCIceCandidate(msg.candidate) : null); }catch(e){}
+  }
+}
+$('video-btn').onclick = () => { const V = videoState(); if(!V) return; if(V.active) stopVideo(false); else startVideo(); };
+$('video-accept-btn').onclick = () => { hideVideoPrompt(); startVideo(); };
+$('video-decline-btn').onclick = () => {
+  const V = videoState(); if(!V) return;
+  const from = V.promptFrom;
+  if(from){ V.declined[from] = true; wsSignal({ type:'video-decline', to: from }); }
+  hideVideoPrompt();
+};
+$('cam-btn').onclick = () => {
+  const V = videoState(); if(!V || !V.stream) return;
+  V.camOn = !V.camOn;
+  V.stream.getVideoTracks().forEach(t => { t.enabled = V.camOn; });
+  updateVideoButtons();
+};
+$('mic-btn').onclick = () => {
+  const V = videoState(); if(!V || !V.stream) return;
+  V.micOn = !V.micOn;
+  V.stream.getAudioTracks().forEach(t => { t.enabled = V.micOn; });
+  updateVideoButtons();
+};
+$('video-end-btn').onclick = () => stopVideo(false);
 
 /* ------------------------------ Controls ------------------------------ */
 function updateModeBtn(){ $('mode-btn').textContent = 'Mode: ' + (S && S.mode === 'tap' ? 'Tap to talk' : 'Hold to talk'); }
