@@ -172,6 +172,9 @@
         <li>She enters this code: <span class="code" id="share-code"></span></li>
       </ol>
       <button class="btn" type="button" id="copy-btn">Copy channel code</button>
+      <button class="btn hidden" type="button" id="app-share-btn">Share invite…</button>
+      <button class="btn hidden" type="button" id="app-pick-btn">Pick a contact to invite</button>
+      <p class="hidden" id="app-share-note">In the app? Use the buttons above to send the app link and this code straight to a contact.</p>
     </div>
   </div>
 
@@ -816,6 +819,17 @@ $('copy-btn').onclick = () => {
     }).catch(() => {});
   }
 };
+// Native app bridge — only present inside the Walkie Talkie Android app.
+// Share invite: opens the phone's share sheet with the app link + code.
+// Pick a contact: opens the system contact picker, then a text message
+// to that person prefilled with the same invite.
+if(window.AndroidWT){
+  $('app-share-btn').classList.remove('hidden');
+  $('app-pick-btn').classList.remove('hidden');
+  $('app-share-note').classList.remove('hidden');
+}
+$('app-share-btn').onclick = () => { if(S && window.AndroidWT) window.AndroidWT.shareInvite(S.code, S.callsign); };
+$('app-pick-btn').onclick = () => { if(S && window.AndroidWT) window.AndroidWT.pickContactInvite(S.code, S.callsign); };
 $('leave-btn').onclick = leaveChannel;
 
 $('text-form').addEventListener('submit', async e => {
