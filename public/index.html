@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Walkie Talkie</title>
+<style>
+  :root{
+    --bg:#14161a; --radio-body:#23262d; --radio-panel:#2c3038; --radio-panel-2:#3a3f4a;
+    --radio-text:#f2f3f5; --radio-dim:#9aa1ad; --lcd-bg:#1d2b1a; --lcd-text:#b7f0a8;
+    --ptt:#ffb020; --ptt-pressed:#e0483e; --signal:#57e389;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--radio-text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:560px;margin:0 auto;padding:16px 12px 40px}
+  .radio{background:var(--radio-body);border-radius:26px;padding:20px;box-shadow:0 18px 50px rgba(0,0,0,.5)}
+  .grille{display:flex;justify-content:center;gap:6px;margin-bottom:16px}
+  .grille span{height:6px;width:24px;border-radius:99px;background:var(--radio-panel-2)}
+  .lcd{background:var(--lcd-bg);color:var(--lcd-text);border-radius:12px;padding:12px 16px;font-family:ui-monospace,Menlo,Consolas,monospace}
+  .lcd .small{font-size:11px;letter-spacing:.15em;text-transform:uppercase;opacity:.8}
+  .lcd .big{font-size:18px;font-weight:700;line-height:1.35;margin-top:4px}
+  .lcd .sub{font-size:12px;opacity:.85;margin-top:4px}
+  label{display:block;font-size:14px;font-weight:600;margin-top:20px}
+  input[type=text]{width:100%;margin-top:6px;border-radius:12px;border:1px solid var(--radio-panel-2);background:var(--radio-panel);color:var(--radio-text);padding:12px 14px;font-size:16px}
+  input::placeholder{color:var(--radio-dim)}
+  .card{background:var(--radio-panel);border-radius:16px;padding:16px;margin-top:16px}
+  .card h2{margin:0;font-size:16px}
+  .card p{margin:6px 0 0;font-size:14px;color:var(--radio-dim);line-height:1.45}
+  .btn{display:block;width:100%;margin-top:12px;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;color:#000;background:var(--ptt)}
+  .btn.light{background:var(--radio-text)}
+  .btn:disabled{opacity:.4;cursor:default}
+  .code-input{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:18px;letter-spacing:.3em;text-transform:uppercase}
+  .alert{margin-top:16px;border-radius:12px;background:#3d0a0a;color:#fca5a5;padding:10px 14px;font-size:14px;font-weight:600}
+  .notice{margin-top:12px;border-radius:12px;background:var(--radio-panel-2);padding:10px 14px;font-size:14px;font-weight:600}
+  .recent{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  .chip{border:0;border-radius:99px;background:var(--radio-panel-2);color:var(--radio-text);padding:8px 14px;font-size:14px;font-weight:600;cursor:pointer}
+  .foot{margin-top:16px;padding:0 8px;text-align:center;font-size:14px;color:var(--radio-dim);line-height:1.5}
+  /* radio screen */
+  .lcd-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+  .lcd-head .name{font-size:16px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .lcd-head .you{font-size:12px;opacity:.8}
+  .lcd-head .code-label{font-size:10px;letter-spacing:.15em;text-transform:uppercase;opacity:.7;text-align:right}
+  .lcd-head .code{font-size:20px;font-weight:700;letter-spacing:.2em;text-align:right}
+  .status{margin-top:8px;height:24px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:99px;flex:none}
+  .dot.red{background:#ef4444}.dot.green{background:var(--signal)}.dot.dim{background:var(--radio-dim)}
+  .live{animation:pulse 1s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .members{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+  .member{display:flex;align-items:center;gap:6px;border-radius:99px;background:var(--radio-panel-2);padding:4px 10px;font-size:12px;font-weight:600}
+  .member .dot{width:8px;height:8px}
+  .feed{margin-top:12px;height:34vh;overflow-y:auto;border-radius:16px;background:var(--radio-panel);padding:12px;display:flex;flex-direction:column;gap:8px}
+  .feed .empty{margin:auto;text-align:center;color:var(--radio-dim);font-size:14px;max-width:260px;line-height:1.5}
+  .txrow{display:flex}
+  .txrow.mine{justify-content:flex-end}
+  .tx{max-width:85%;border-radius:16px;padding:8px 12px;background:var(--radio-panel-2)}
+  .txrow.mine .tx{background:var(--ptt);color:#000}
+  .tx .meta{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;opacity:.65}
+  .tx .body{font-size:14px;line-height:1.4;margin-top:2px;white-space:pre-wrap;word-break:break-word}
+  .playbtn{margin-top:4px;display:flex;align-items:center;gap:10px;border:0;border-radius:12px;padding:8px 12px;font-weight:700;font-size:14px;cursor:pointer;background:rgba(0,0,0,.25);color:inherit}
+  .textform{margin-top:12px}
+  .textform .row{display:flex;gap:8px}
+  .textform input{margin-top:0;padding:10px 14px;font-size:14px}
+  .textform button{border:0;border-radius:12px;background:var(--radio-text);color:#000;padding:10px 16px;font-size:14px;font-weight:800;cursor:pointer}
+  .textform button:disabled{opacity:.4}
+  .texterror{margin-top:6px;font-size:12px;font-weight:600;color:#fca5a5}
+  #ptt{margin-top:16px;width:100%;min-height:128px;border:0;border-radius:26px;background:var(--ptt);color:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+  #ptt .t1{font-size:20px;font-weight:800;letter-spacing:.03em}
+  #ptt .t2{font-size:12px;font-weight:600;opacity:.8}
+  #ptt.recording{background:var(--ptt-pressed);color:#fff}
+  #ptt.busy{background:var(--radio-panel-2);color:var(--radio-dim)}
+  .controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+  .controls button{border:0;border-radius:99px;background:var(--radio-panel-2);color:var(--radio-text);padding:8px 12px;font-size:12px;font-weight:600;cursor:pointer}
+  .controls button.leave{color:#fca5a5}
+  .share{margin-top:12px;border-radius:16px;background:var(--radio-panel);padding:16px;font-size:14px}
+  .share h3{margin:0;font-size:15px}
+  .share ol{margin:8px 0 0;padding-left:20px;color:var(--radio-dim);line-height:1.6}
+  .share .code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:16px;font-weight:700;letter-spacing:.2em;color:var(--radio-text)}
+  .share .btn{width:auto;padding:10px 16px;font-size:14px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ============================ SETUP ============================ -->
+  <div id="setup" class="radio">
+    <div class="grille" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <div class="lcd">
+      <div class="small">Walkie Talkie</div>
+      <div class="big">Press. Talk. They hear you.</div>
+      <div class="sub">Works over the internet — no range limit.</div>
+    </div>
+
+    <label for="callsign">Your name (callsign)</label>
+    <input type="text" id="callsign" placeholder="e.g. George" maxlength="24" autocomplete="off">
+
+    <div class="card">
+      <h2>Start a channel</h2>
+      <p>Make a channel for you and Marcita, then share its code with her.</p>
+      <label for="channel-name">Channel name</label>
+      <input type="text" id="channel-name" value="George &amp; Marcita" maxlength="40">
+      <button class="btn" id="create-btn" type="button">Create channel</button>
+    </div>
+
+    <div class="card">
+      <h2>Join with a code</h2>
+      <p>Got a code from someone? Enter it here to join their channel.</p>
+      <label for="join-code">Channel code</label>
+      <input type="text" id="join-code" class="code-input" placeholder="ABC123" maxlength="12" autocapitalize="characters" autocomplete="off">
+      <button class="btn light" id="join-btn" type="button">Join channel</button>
+    </div>
+
+    <div id="recent-wrap" class="hidden">
+      <label>Your channels</label>
+      <div class="recent" id="recent"></div>
+    </div>
+
+    <div id="setup-error" class="alert hidden" role="alert"></div>
+  </div>
+  <p class="foot" id="setup-foot">Everyone on a channel needs an internet connection. Voice travels through the channel server, so it works across town or across the country.</p>
+
+  <!-- ============================ RADIO ============================ -->
+  <div id="radio" class="radio hidden">
+    <div class="lcd">
+      <div class="lcd-head">
+        <div style="min-width:0">
+          <div class="name" id="lcd-name">…</div>
+          <div class="you" id="lcd-you"></div>
+        </div>
+        <div>
+          <div class="code-label">Channel code</div>
+          <div class="code" id="lcd-code"></div>
+        </div>
+      </div>
+      <div class="status" id="lcd-status"><span style="opacity:.7">Channel clear</span></div>
+    </div>
+
+    <div class="members" id="members" aria-label="People on this channel"></div>
+    <div id="sync-error" class="alert hidden" role="alert">Connection lost. Check your internet — we'll keep trying.</div>
+
+    <div class="feed" id="feed" aria-label="Transmissions"></div>
+
+    <form class="textform" id="text-form">
+      <div class="row">
+        <input type="text" id="text-input" placeholder="Or type a quick transmission…" maxlength="500" aria-label="Text transmission" autocomplete="off">
+        <button type="submit" id="text-send">Send</button>
+      </div>
+      <div class="texterror hidden" id="text-error"></div>
+    </form>
+
+    <div id="mic-error" class="alert hidden" role="alert"></div>
+    <div id="notice" class="notice hidden"></div>
+
+    <button id="ptt" type="button" aria-pressed="false">
+      <span class="t1" id="ptt-title">HOLD TO TALK</span>
+      <span class="t2" id="ptt-sub">Press and hold while you talk</span>
+    </button>
+
+    <div class="controls">
+      <button type="button" id="mode-btn">Mode: Hold to talk</button>
+      <button type="button" id="autoplay-btn" aria-pressed="true">Auto-play voice: On</button>
+      <button type="button" id="share-btn" aria-expanded="false">Share channel</button>
+      <button type="button" id="leave-btn" class="leave">Leave</button>
+    </div>
+
+    <div class="share hidden" id="share-panel">
+      <h3>Get Marcita on this channel</h3>
+      <ol>
+        <li>Share the app with her phone and open it.</li>
+        <li>She enters her name, then taps “Join with a code.”</li>
+        <li>She enters this code: <span class="code" id="share-code"></span></li>
+      </ol>
+      <button class="btn" type="button" id="copy-btn">Copy channel code</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+'use strict';
+/* Walkie Talkie web client. Talks to the relay server on the SAME origin
+ * (relative /api/... paths), so this exact page can be wrapped in the APK
+ * pointed at the public server URL later. */
+const LS = { callsign:'wt_callsign', session:'wt_session', recent:'wt_recent', autoplay:'wt_autoplay', mode:'wt_mode' };
+function load(key, fallback){ try{ const r = localStorage.getItem(key); return r ? JSON.parse(r) : fallback; }catch(e){ return fallback; } }
+function save(key, v){ try{ localStorage.setItem(key, JSON.stringify(v)); }catch(e){} }
+function $(id){ return document.getElementById(id); }
+function fmtDuration(ms){ if(ms==null) return ''; const s = ms/1000; return s < 60 ? s.toFixed(1)+'s' : Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'); }
+function fmtTime(iso){ return new Date(iso).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}); }
+
+async function api(action, args){
+  const res = await fetch('/api/' + action, {
+    method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(args || {}),
+  });
+  let data = {};
+  try{ data = await res.json(); }catch(e){}
+  if(!res.ok) throw new Error(data.error || 'Something went wrong. Try again.');
+  return data;
+}
+
+/* ------------------------------- Setup ------------------------------- */
+const setupEl = $('setup'), radioEl = $('radio');
+let session = load(LS.session, null);
+
+$('callsign').value = load(LS.callsign, 'George');
+
+function showSetupError(msg){ const el = $('setup-error'); el.textContent = msg; el.classList.remove('hidden'); }
+function hideSetupError(){ $('setup-error').classList.add('hidden'); }
+
+function renderRecent(){
+  const recent = load(LS.recent, []);
+  const wrap = $('recent-wrap'), box = $('recent');
+  box.innerHTML = '';
+  if(!recent.length){ wrap.classList.add('hidden'); return; }
+  wrap.classList.remove('hidden');
+  recent.forEach(r => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip';
+    b.textContent = r.name + ' · ' + r.code;
+    b.setAttribute('aria-label', 'Rejoin ' + r.name + ', code ' + r.code);
+    b.onclick = () => doJoin(r.code);
+    box.appendChild(b);
+  });
+}
+function rememberChannel(code, name){
+  const recent = load(LS.recent, []);
+  save(LS.recent, [{code, name}].concat(recent.filter(r => r.code !== code)).slice(0, 4));
+}
+function myCallsign(){
+  const cs = $('callsign').value.trim();
+  if(!cs){ showSetupError("Enter your name first so people know who's talking."); return null; }
+  return cs;
+}
+async function doCreate(){
+  hideSetupError();
+  const cs = myCallsign(); if(!cs) return;
+  const name = $('channel-name').value.trim();
+  if(!name){ showSetupError('Give the channel a name.'); return; }
+  const btn = $('create-btn'); btn.disabled = true; btn.textContent = 'Creating…';
+  try{
+    const data = await api('createChannel', { name, callsign: cs });
+    save(LS.callsign, cs);
+    rememberChannel(data.channel.code, data.channel.name);
+    enterChannel(data.channel.code, cs);
+  }catch(e){ showSetupError(e.message || 'Could not create the channel.'); }
+  btn.disabled = false; btn.textContent = 'Create channel';
+}
+async function doJoin(code){
+  hideSetupError();
+  const cs = myCallsign(); if(!cs) return;
+  code = (code || $('join-code').value).trim();
+  if(code.replace(/[^A-Za-z0-9]/g,'').length < 4){ showSetupError('Enter the 6-character channel code.'); return; }
+  const btn = $('join-btn'); btn.disabled = true; btn.textContent = 'Joining…';
+  try{
+    const data = await api('joinChannel', { code, callsign: cs });
+    save(LS.callsign, cs);
+    rememberChannel(data.channel.code, data.channel.name);
+    enterChannel(data.channel.code, cs);
+  }catch(e){ showSetupError(e.message || 'Could not join that channel.'); }
+  btn.disabled = false; btn.textContent = 'Join channel';
+}
+$('create-btn').onclick = doCreate;
+$('join-btn').onclick = () => doJoin();
+$('join-code').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase(); });
+renderRecent();
+
+/* ------------------------------- Radio ------------------------------- */
+let S = null; // live radio state
+
+function enterChannel(code, callsign){
+  session = { code, callsign };
+  save(LS.session, session);
+  setupEl.classList.add('hidden');
+  $('setup-foot').classList.add('hidden');
+  radioEl.classList.remove('hidden');
+  S = {
+    code, callsign,
+    data: null,
+    recording: false, elapsed: 0, startAt: 0,
+    recorder: null, stream: null, chunks: [], mime: 'audio/webm',
+    talkingTimer: null, elapsedTimer: null, pollTimer: null,
+    audio: null, playingId: null,
+    lastSeenTx: null,
+    autoplay: load(LS.autoplay, true),
+    mode: load(LS.mode, 'hold'),
+    sending: false,
+  };
+  $('lcd-code').textContent = code;
+  $('share-code').textContent = code;
+  $('lcd-you').textContent = 'You: ' + callsign;
+  updateModeBtn(); updateAutoplayBtn();
+  syncNow();
+  S.pollTimer = setInterval(syncNow, 1200);
+}
+function leaveChannel(){
+  if(S){
+    clearInterval(S.pollTimer);
+    if(S.stream) S.stream.getTracks().forEach(t => t.stop());
+    if(S.talkingTimer) clearInterval(S.talkingTimer);
+    if(S.elapsedTimer) clearInterval(S.elapsedTimer);
+    if(S.audio) S.audio.pause();
+    S = null;
+  }
+  session = null;
+  save(LS.session, null);
+  radioEl.classList.add('hidden');
+  setupEl.classList.remove('hidden');
+  $('setup-foot').classList.remove('hidden');
+  renderRecent();
+}
+
+async function syncNow(){
+  if(!S) return;
+  try{
+    const data = await api('syncChannel', { code: S.code, callsign: S.callsign });
+    $('sync-error').classList.add('hidden');
+    S.data = data;
+    renderRadio(data);
+    maybeAutoplay(data);
+  }catch(e){
+    $('sync-error').classList.remove('hidden');
+  }
+}
+
+function otherTalkingMember(){
+  if(!S || !S.data) return null;
+  return S.data.members.find(m => m.talking && m.callsign !== S.callsign) || null;
+}
+
+function renderRadio(data){
+  $('lcd-name').textContent = data.channel.name;
+  const online = data.members.filter(m => m.online).length;
+  $('lcd-you').textContent = 'You: ' + S.callsign + ' · ' + online + ' online';
+
+  const status = $('lcd-status');
+  const other = otherTalkingMember();
+  if(S.recording){
+    status.innerHTML = '<span class="dot red live"></span><span style="color:#f87171">ON AIR — ' + fmtDuration(S.elapsed) + '</span>';
+  } else if(other){
+    status.innerHTML = '<span class="dot green live"></span><span></span>';
+    status.lastChild.textContent = other.callsign + ' is talking…';
+  } else {
+    status.innerHTML = '<span style="opacity:.7">Channel clear</span>';
+  }
+
+  const mbox = $('members');
+  mbox.innerHTML = '';
+  data.members.forEach(m => {
+    const chip = document.createElement('span');
+    chip.className = 'member';
+    const d = document.createElement('span');
+    d.className = 'dot ' + (m.talking ? 'red' : m.online ? 'green' : 'dim');
+    chip.appendChild(d);
+    chip.appendChild(document.createTextNode(
+      m.callsign + (m.callsign === S.callsign ? ' (you)' : '') + (m.talking ? ' · talking' : m.online ? '' : ' · away')
+    ));
+    mbox.appendChild(chip);
+  });
+
+  const feed = $('feed');
+  feed.innerHTML = '';
+  if(data.transmissions.length === 0){
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = 'No transmissions yet. Hold the big button below and talk — everyone on this channel hears you.';
+    feed.appendChild(empty);
+  }
+  data.transmissions.forEach(tx => {
+    const mine = tx.sender === S.callsign;
+    const row = document.createElement('div');
+    row.className = 'txrow' + (mine ? ' mine' : '');
+    const bubble = document.createElement('div');
+    bubble.className = 'tx';
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = tx.sender + ' · ' + fmtTime(tx.createdAt);
+    bubble.appendChild(meta);
+    if(tx.kind === 'voice'){
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'playbtn';
+      btn.setAttribute('aria-label', 'Play voice transmission from ' + tx.sender + ', ' + fmtDuration(tx.durationMs));
+      btn.textContent = (S.playingId === tx.id ? '❚❚ ' : '▶ ') + fmtDuration(tx.durationMs);
+      btn.onclick = () => playTx(tx);
+      bubble.appendChild(btn);
+    } else {
+      const p = document.createElement('div');
+      p.className = 'body';
+      p.textContent = tx.text || '';
+      bubble.appendChild(p);
+    }
+    row.appendChild(bubble);
+    feed.appendChild(row);
+  });
+  feed.scrollTop = 0;
+  updatePtt();
+}
+
+function maybeAutoplay(data){
+  const newest = data.transmissions[0];
+  if(S.lastSeenTx === null){ S.lastSeenTx = newest ? newest.id : 0; return; }
+  if(!newest || newest.id <= S.lastSeenTx) return;
+  const fresh = data.transmissions.filter(t => t.id > S.lastSeenTx);
+  S.lastSeenTx = newest.id;
+  if(!S.autoplay) return;
+  const voice = fresh.filter(t => t.kind === 'voice' && t.sender !== S.callsign && t.audioUrl)
+                     .sort((a,b) => a.id - b.id)[0];
+  if(voice) playTx(voice);
+}
+
+function playTx(tx){
+  if(!tx.audioUrl) return;
+  if(!S.audio) S.audio = new Audio();
+  const audio = S.audio;
+  if(S.playingId === tx.id){ audio.pause(); S.playingId = null; if(S.data) renderRadio(S.data); return; }
+  audio.src = tx.audioUrl;
+  audio.onended = () => { S.playingId = null; if(S && S.data) renderRadio(S.data); };
+  audio.onpause = () => { if(S && S.playingId === tx.id){ S.playingId = null; } };
+  audio.play().then(() => { S.playingId = tx.id; if(S.data) renderRadio(S.data); })
+              .catch(() => { S.playingId = null; });
+}
+
+/* --------------------------- Push to talk --------------------------- */
+function pickMime(){
+  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+  for(const c of candidates){ if(typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(c)) return c; }
+  return '';
+}
+function showNotice(msg){ const el = $('notice'); if(!msg){ el.classList.add('hidden'); return; } el.textContent = msg; el.classList.remove('hidden'); }
+function showMicError(msg){ const el = $('mic-error'); if(!msg){ el.classList.add('hidden'); return; } el.textContent = msg; el.classList.remove('hidden'); }
+
+async function setTalking(talking){
+  try{ await api('setTalking', { code: S.code, callsign: S.callsign, talking }); }catch(e){ /* indicator only */ }
+}
+
+async function startRecording(){
+  if(!S || S.recording || S.sending) return;
+  const other = otherTalkingMember();
+  if(other){ showNotice(other.callsign + ' is talking — wait for the channel to clear.'); return; }
+  showMicError(null); showNotice(null);
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined'){
+    showMicError("This device can't record audio here. You can still send text transmissions below.");
+    return;
+  }
+  let stream;
+  try{ stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch(e){
+    showMicError('Microphone is blocked. Allow microphone access for this app, or send a text transmission below.');
+    return;
+  }
+  S.stream = stream;
+  const mime = pickMime();
+  S.mime = mime || 'audio/webm';
+  const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  S.chunks = [];
+  rec.ondataavailable = e => { if(e.data.size > 0) S.chunks.push(e.data); };
+  rec.onstop = () => {
+    stream.getTracks().forEach(t => t.stop());
+    S.stream = null;
+    if(S.talkingTimer){ clearInterval(S.talkingTimer); S.talkingTimer = null; }
+    if(S.elapsedTimer){ clearInterval(S.elapsedTimer); S.elapsedTimer = null; }
+    setTalking(false);
+    S.recording = false;
+    const duration = Date.now() - S.startAt;
+    updatePtt();
+    if(duration < 400){ showNotice('That was too short to send — hold the button while you talk.'); return; }
+    const blob = new Blob(S.chunks, { type: S.mime });
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const base64 = result.split(',')[1] || '';
+      if(!base64){ showNotice("The recording couldn't be read. Try again."); return; }
+      S.sending = true; updatePtt();
+      api('sendVoice', { code: S.code, callsign: S.callsign, dataBase64: base64, mimeType: S.mime, durationMs: duration })
+        .then(() => syncNow())
+        .catch(e => showNotice(e.message || "That transmission didn't go through."))
+        .finally(() => { S.sending = false; updatePtt(); });
+    };
+    reader.onerror = () => showNotice("The recording couldn't be read. Try again.");
+    reader.readAsDataURL(blob);
+  };
+  S.recorder = rec;
+  S.startAt = Date.now();
+  S.elapsed = 0;
+  rec.start();
+  S.recording = true;
+  setTalking(true);
+  S.talkingTimer = setInterval(() => setTalking(true), 3000);
+  S.elapsedTimer = setInterval(() => { S.elapsed = Date.now() - S.startAt; if(S.data) renderRadio(S.data); }, 200);
+  updatePtt();
+}
+function stopRecording(){
+  if(S && S.recorder && S.recorder.state !== 'inactive') S.recorder.stop();
+}
+
+function updatePtt(){
+  if(!S) return;
+  const btn = $('ptt'), title = $('ptt-title'), sub = $('ptt-sub');
+  const busy = !!otherTalkingMember() && !S.recording;
+  btn.classList.toggle('recording', S.recording);
+  btn.classList.toggle('busy', busy);
+  btn.setAttribute('aria-pressed', S.recording ? 'true' : 'false');
+  title.textContent = S.recording ? 'TALKING…' : busy ? 'CHANNEL BUSY' : 'HOLD TO TALK';
+  sub.textContent = S.recording
+    ? (S.mode === 'hold' ? 'Release to send' : 'Tap again to send')
+    : S.sending ? 'Sending…'
+    : (S.mode === 'hold' ? 'Press and hold while you talk' : 'Tap once to talk, tap again to send');
+}
+
+const pttBtn = $('ptt');
+pttBtn.addEventListener('contextmenu', e => e.preventDefault());
+pttBtn.addEventListener('pointerdown', e => {
+  if(!S || S.mode !== 'hold') return;
+  e.preventDefault();
+  try{ pttBtn.setPointerCapture(e.pointerId); }catch(err){}
+  startRecording();
+});
+pttBtn.addEventListener('pointerup', e => {
+  if(!S || S.mode !== 'hold') return;
+  e.preventDefault();
+  stopRecording();
+});
+pttBtn.addEventListener('pointercancel', () => { if(S && S.mode === 'hold') stopRecording(); });
+pttBtn.addEventListener('click', () => {
+  if(!S || S.mode !== 'tap') return;
+  if(S.recording) stopRecording(); else startRecording();
+});
+
+/* ------------------------------ Controls ------------------------------ */
+function updateModeBtn(){ $('mode-btn').textContent = 'Mode: ' + (S && S.mode === 'tap' ? 'Tap to talk' : 'Hold to talk'); }
+function updateAutoplayBtn(){
+  const on = S ? S.autoplay : true;
+  $('autoplay-btn').textContent = 'Auto-play voice: ' + (on ? 'On' : 'Off');
+  $('autoplay-btn').setAttribute('aria-pressed', on ? 'true' : 'false');
+}
+$('mode-btn').onclick = () => { if(!S) return; S.mode = S.mode === 'hold' ? 'tap' : 'hold'; save(LS.mode, S.mode); updateModeBtn(); updatePtt(); };
+$('autoplay-btn').onclick = () => { if(!S) return; S.autoplay = !S.autoplay; save(LS.autoplay, S.autoplay); updateAutoplayBtn(); };
+$('share-btn').onclick = () => {
+  const panel = $('share-panel');
+  const open = panel.classList.toggle('hidden') === false;
+  $('share-btn').setAttribute('aria-expanded', open ? 'true' : 'false');
+};
+$('copy-btn').onclick = () => {
+  if(!S) return;
+  const btn = $('copy-btn');
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(S.code).then(() => {
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = 'Copy channel code'; }, 2000);
+    }).catch(() => {});
+  }
+};
+$('leave-btn').onclick = leaveChannel;
+
+$('text-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  if(!S) return;
+  const errEl = $('text-error');
+  errEl.classList.add('hidden');
+  const value = $('text-input').value.trim();
+  if(!value){ errEl.textContent = 'Type a message first.'; errEl.classList.remove('hidden'); return; }
+  const btn = $('text-send'); btn.disabled = true;
+  try{
+    await api('sendText', { code: S.code, callsign: S.callsign, text: value });
+    $('text-input').value = '';
+    syncNow();
+  }catch(err){
+    errEl.textContent = err.message || "That message didn't send.";
+    errEl.classList.remove('hidden');
+  }
+  btn.disabled = false;
+});
+
+/* Resume a saved session (e.g. after reopening the app). */
+if(session && session.code && session.callsign){
+  $('callsign').value = session.callsign;
+  enterChannel(session.code, session.callsign);
+}
+</script>
+</body>
+</html>

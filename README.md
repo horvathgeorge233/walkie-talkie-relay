@@ -1,0 +1,85 @@
+# Walkie Talkie — standalone relay server
+
+A push-to-talk "walkie-talkie" relay that works over the internet, with no
+range limit. One person creates a channel and gets a shareable 6-character
+code; anyone with the code joins the channel, holds the big button to talk,
+and everyone else hears the voice clip about a second later — like a real
+radio. Text transmissions are built in as a backup.
+
+This is a standalone, zero-dependency re-implementation of the walkie-talkie
+app's server (originally built on the Hatch space SDK), written in plain
+Node so it can be hosted anywhere Node runs.
+
+## Run it
+
+```sh
+npm start          # or: node server.js
+```
+
+Then open http://localhost:3000 in a browser (the port comes from the
+`PORT` environment variable, default 3000).
+
+Requires Node 18+. There are **no dependencies** — nothing to install.
+
+## How it works
+
+- **Channels** — created with a name; the server assigns a random
+  6-character code (letters and digits, no look-alike characters). Share
+  the code to let people join.
+- **Members** — each person picks a callsign (display name). Presence is
+  heartbeat-based: a member counts as *online* if seen in the last
+  90 seconds, and the *talking* indicator lasts 8 seconds from the last
+  "I'm talking" heartbeat (the client refreshes it every 3 s while the
+  talk button is held).
+- **Transmissions** — voice clips (up to ~3 MB / 120 seconds, recorded in
+  the browser with MediaRecorder) and text messages (up to 500 characters).
+  Sync returns the latest 50 per channel, newest first.
+- **Client** — `public/index.html` is a single-page web client (setup
+  screen, radio screen with hold-to-talk and tap-to-talk modes, auto-play
+  of incoming voice, share panel). It calls the API with relative paths on
+  the same origin, so the same page can later be wrapped in an APK pointed
+  at the public server URL.
+
+## API
+
+All endpoints are `POST` with a JSON body and return JSON. Errors come back
+as `{ "error": "..." }` with a 4xx status.
+
+| Endpoint | Body | Returns |
+| --- | --- | --- |
+| `/api/createChannel` | `{ name, callsign }` | `{ channel: { code, name } }` |
+| `/api/joinChannel` | `{ code, callsign }` | `{ channel: { code, name } }` |
+| `/api/syncChannel` | `{ code, callsign }` | `{ channel, members, transmissions }` |
+| `/api/setTalking` | `{ code, callsign, talking }` | `{ ok: true }` |
+| `/api/sendText` | `{ code, callsign, text }` | `{ id }` |
+| `/api/sendVoice` | `{ code, callsign, dataBase64, mimeType, durationMs }` | `{ id }` |
+
+Voice clips are served back over HTTP at `/voice/<CODE>/<file>`; that URL
+is what appears as `audioUrl` in sync results.
+
+Limits mirror the original app: channel name ≤ 40 chars, callsign ≤ 24,
+text ≤ 500, voice base64 ≤ 4,000,000 chars and duration ≤ 120,000 ms,
+mime type must start with `audio/`.
+
+## Data & hosting notes
+
+- State lives in a single JSON file at `$DATA_DIR/db.json` (default
+  `./data/db.json`); voice clips are files under `$DATA_DIR/voice/`.
+  Set `DATA_DIR` to a persistent volume on hosts that offer one (e.g. a
+  Railway volume), otherwise channels and clips are lost when the host's
+  filesystem resets.
+- The server saves state shortly after each change and again on
+  SIGTERM/SIGINT, so a normal host shutdown doesn't lose the channel.
+- `Procfile` (`web: npm start`) is included for Procfile-based hosts such
+  as Railway and Heroku.
+
+## Test
+
+```sh
+npm test
+```
+
+Starts the server on a scratch port with a temporary data dir and checks:
+channel creation, a second member joining, text and voice transmissions,
+the talking flag, sync from both members, voice-clip download, and
+persistence across a server restart.
