@@ -87,7 +87,7 @@
   <div id="setup" class="radio">
     <div class="grille" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
     <div class="lcd">
-      <div class="small">Walkie Talkie Beta · v1.2 Beta · LIVE</div>
+      <div class="small">Walkie Talkie Beta · v1.3 Beta · LIVE</div>
       <div class="big">Press. Talk. They hear you — live.</div>
       <div class="sub">Works over the internet — no range limit.</div>
     </div>
@@ -118,7 +118,7 @@
 
     <div id="setup-error" class="alert hidden" role="alert"></div>
   </div>
-  <p class="foot" id="setup-foot">Everyone on a channel needs an internet connection. In v1.2 your voice streams live while you hold the button — just like the old push-to-talk phones, chirp and all.</p>
+  <p class="foot" id="setup-foot">Everyone on a channel needs an internet connection. Your voice streams live while you hold the button — just like the old push-to-talk phones, chirp and all. And your channel code stays the same: the app remembers it, so you never have to re-enter it or re-send it after closing the app or restarting your phone.</p>
 
   <!-- ============================ RADIO ============================ -->
   <div id="radio" class="radio hidden">
@@ -171,6 +171,7 @@
         <li>She enters her name, then taps “Join with a code.”</li>
         <li>She enters this code: <span class="code" id="share-code"></span></li>
       </ol>
+      <p><strong>This code stays the same.</strong> Once she joins, her app remembers it — she will not need a new code after closing the app or restarting her phone, and neither will you. No need to send the code again.</p>
       <button class="btn" type="button" id="copy-btn">Copy channel code</button>
       <button class="btn hidden" type="button" id="app-share-btn">Share invite…</button>
       <button class="btn hidden" type="button" id="app-pick-btn">Pick a contact to invite</button>
@@ -245,7 +246,7 @@ async function doCreate(){
     const data = await api('createChannel', { name, callsign: cs });
     save(LS.callsign, cs);
     rememberChannel(data.channel.code, data.channel.name);
-    enterChannel(data.channel.code, cs);
+    enterChannel(data.channel.code, cs, data.channel.name);
   }catch(e){ showSetupError(e.message || 'Could not create the channel.'); }
   btn.disabled = false; btn.textContent = 'Create channel';
 }
@@ -256,10 +257,13 @@ async function doJoin(code){
   if(code.replace(/[^A-Za-z0-9]/g,'').length < 4){ showSetupError('Enter the 6-character channel code.'); return; }
   const btn = $('join-btn'); btn.disabled = true; btn.textContent = 'Joining…';
   try{
-    const data = await api('joinChannel', { code, callsign: cs });
+    // Pass the remembered channel name (if we have one for this code) so
+    // that if the relay lost the channel, it comes back with its name.
+    const known = load(LS.recent, []).find(r => r.code === code.replace(/[^A-Za-z0-9]/g, '').toUpperCase());
+    const data = await api('joinChannel', { code, callsign: cs, name: known ? known.name : undefined });
     save(LS.callsign, cs);
     rememberChannel(data.channel.code, data.channel.name);
-    enterChannel(data.channel.code, cs);
+    enterChannel(data.channel.code, cs, data.channel.name);
   }catch(e){ showSetupError(e.message || 'Could not join that channel.'); }
   btn.disabled = false; btn.textContent = 'Join channel';
 }
@@ -271,14 +275,14 @@ renderRecent();
 /* ------------------------------- Radio ------------------------------- */
 let S = null; // live radio state
 
-function enterChannel(code, callsign){
-  session = { code, callsign };
+function enterChannel(code, callsign, name){
+  session = { code, callsign, name: name || '' };
   save(LS.session, session);
   setupEl.classList.add('hidden');
   $('setup-foot').classList.add('hidden');
   radioEl.classList.remove('hidden');
   S = {
-    code, callsign,
+    code, callsign, name: name || '',
     data: null,
     recording: false, elapsed: 0, startAt: 0,
     recorder: null, stream: null, chunks: [], mime: 'audio/webm',
@@ -326,8 +330,17 @@ function leaveChannel(){
 async function syncNow(){
   if(!S) return;
   try{
-    const data = await api('syncChannel', { code: S.code, callsign: S.callsign });
+    // The remembered channel name rides along so the relay can restore
+    // the channel under this exact code (v1.3 static codes) if it ever
+    // lost it — the code never changes for us.
+    const data = await api('syncChannel', { code: S.code, callsign: S.callsign, name: S.name || undefined });
     $('sync-error').classList.add('hidden');
+    if(data.channel && data.channel.name && data.channel.name !== S.name){
+      S.name = data.channel.name;
+      session = { code: S.code, callsign: S.callsign, name: S.name };
+      save(LS.session, session);
+      rememberChannel(S.code, S.name);
+    }
     S.data = data;
     renderRadio(data);
     maybeAutoplay(data);
@@ -851,10 +864,13 @@ $('text-form').addEventListener('submit', async e => {
   btn.disabled = false;
 });
 
-/* Resume a saved session (e.g. after reopening the app). */
+/* Resume a saved session (e.g. after reopening the app or restarting
+ * the phone). The callsign, channel code AND channel name are all
+ * remembered on this device, so we go straight back into the same
+ * channel — no code to re-enter, ever (v1.3 static codes). */
 if(session && session.code && session.callsign){
   $('callsign').value = session.callsign;
-  enterChannel(session.code, session.callsign);
+  enterChannel(session.code, session.callsign, session.name);
 }
 </script>
 </body>

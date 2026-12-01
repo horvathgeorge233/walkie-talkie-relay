@@ -86,9 +86,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('joinChannel returns 200', joined.status === 200, JSON.stringify(joined.data));
     check('joinChannel returns same channel', joined.data.channel.code === code && joined.data.channel.name === 'George & Marcita');
 
-    // Bad code is rejected.
-    const badJoin = await post('/api/joinChannel', { code: 'ZZZZZZ', callsign: 'Nobody' });
-    check('joinChannel with unknown code returns 404', badJoin.status === 404, String(badJoin.status));
+    // v1.3 static codes: an unknown code no longer 404s — joining CLAIMS
+    // it, recreating the channel under that exact code (this is what lets
+    // a remembered code come back after the relay loses its database).
+    const claimed = await post('/api/joinChannel', { code: 'ZZZZZZ', callsign: 'Nobody', name: 'Claimed Channel' });
+    check('joinChannel with unknown code claims it (v1.3 static codes)',
+      claimed.status === 200 && claimed.data.channel.code === 'ZZZZZZ' && claimed.data.claimed === true,
+      JSON.stringify(claimed.data));
+    check('claimed channel keeps the supplied name', claimed.data.channel.name === 'Claimed Channel');
+    const claimedSync = await post('/api/syncChannel', { code: 'ZZZZZZ', callsign: 'Nobody' });
+    check('claimed channel is syncable under the same code',
+      claimedSync.status === 200 && claimedSync.data.channel.code === 'ZZZZZZ');
 
     // 3. Send a text from George.
     const text = await post('/api/sendText', { code, callsign: 'George', text: 'Marcita, can you hear me?' });

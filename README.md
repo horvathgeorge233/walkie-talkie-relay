@@ -48,8 +48,17 @@ as `{ "error": "..." }` with a 4xx status.
 | Endpoint | Body | Returns |
 | --- | --- | --- |
 | `/api/createChannel` | `{ name, callsign }` | `{ channel: { code, name } }` |
-| `/api/joinChannel` | `{ code, callsign }` | `{ channel: { code, name } }` |
-| `/api/syncChannel` | `{ code, callsign }` | `{ channel, members, transmissions }` |
+| `/api/joinChannel` | `{ code, callsign, name? }` | `{ channel: { code, name }, claimed }` |
+| `/api/syncChannel` | `{ code, callsign, name? }` | `{ channel, members, transmissions }` |
+
+Since v1.3, channel codes are **static**: `joinChannel` and `syncChannel`
+use join-or-claim semantics. If the code doesn't exist here (e.g. this
+relay restarted and lost its database), the channel is recreated under
+that exact code, with the `name` the rejoining client remembers
+(`claimed: true` in the join response). Clients remember their code and
+name on the device and rejoin automatically, so a code never changes
+for the people who have it. Brand-new channels still get a random code
+from `createChannel`.
 | `/api/setTalking` | `{ code, callsign, talking }` | `{ ok: true }` |
 | `/api/sendText` | `{ code, callsign, text }` | `{ id }` |
 | `/api/sendVoice` | `{ code, callsign, dataBase64, mimeType, durationMs }` | `{ id }` |

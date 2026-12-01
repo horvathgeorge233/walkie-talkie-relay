@@ -91,7 +91,7 @@ async function waitFor(fn, timeoutMs, label) {
 
     // --- Page + tone wiring (static verification of the client code) ---
     const home = await (await fetch(BASE + '/')).text();
-    check('page is labeled v1.2', home.includes('v1.2'));
+    check('page is labeled v1.3', home.includes('v1.3'));
     check('tone engine exists (playTone)', home.includes('function playTone('));
     check('go-ahead chirp exists (toneGoAhead)', home.includes('function toneGoAhead('));
     check('incoming beep exists (toneIncoming)', home.includes('function toneIncoming('));

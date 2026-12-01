@@ -1,10 +1,19 @@
 'use strict';
 /*
- * Walkie Talkie — standalone relay server (v1.2: LIVE push-to-talk).
+ * Walkie Talkie — standalone relay server (v1.3: STATIC channel codes).
  * Node server (built-in http/fs + the `ws` package for WebSockets) so it
  * can deploy anywhere Node runs: Railway, Render, Fly.io, a home PC, etc.
  *
- * Channels are joined with a shareable 6-character code. Since v1.2,
+ * Channels are joined with a shareable 6-character code. Since v1.3 a
+ * code is STATIC: clients remember their code (and channel name) on the
+ * phone and rejoin with it automatically, and joinChannel / syncChannel
+ * use join-or-claim semantics — if a code no longer exists here (e.g.
+ * this relay restarted without a persistent volume and lost its
+ * database), the channel is recreated on the spot under that exact code
+ * with the name the rejoining member supplies. So the same code keeps
+ * working for everyone who has it, across app closes, phone restarts,
+ * and even relay restarts. Brand-new channels still get a random code
+ * from createChannel.
  * holding the talk button streams microphone audio LIVE over a WebSocket
  * (/ws?code=…&callsign=…): the client sends small raw-PCM chunks while the
  * button is held and the server forwards each chunk to the other channel
@@ -101,6 +110,17 @@ function cleanStr(v, min, max) {
 function findChannel(code) {
   return db.channels[code] || null;
 }
+// v1.3 join-or-claim: recreate a channel under an exact remembered code
+// when it is missing (e.g. the relay restarted and lost its database).
+// The rejoining member supplies the channel name they remember; without
+// one we fall back to a neutral name. Returns the channel.
+function claimChannel(code, rawName) {
+  const existing = findChannel(code);
+  if (existing) return existing;
+  const name = cleanStr(rawName, 1, 40) || 'My Channel';
+  db.channels[code] = { code, name, createdAt: Date.now(), claimed: true };
+  return db.channels[code];
+}
 function memberKey(code, callsign) {
   return code + '|' + callsign;
 }
@@ -162,13 +182,15 @@ async function api(req, res, url) {
     const callsign = cleanStr(body.callsign, 1, 24);
     if (code.length < 4 || code.length > 12) return sendJson(res, 400, { error: 'Enter the 6-character channel code.' });
     if (!callsign) return sendJson(res, 400, { error: 'Enter your name first so people know who\'s talking.' });
-    const channel = findChannel(code);
-    if (!channel) {
-      return sendJson(res, 404, { error: 'Channel not found — check the code and try again. Codes are 6 letters and numbers.' });
-    }
+    // v1.3: join-or-claim — a remembered code that no longer exists is
+    // recreated under that exact code (with the remembered name, when
+    // the client passes one) instead of failing, so static codes keep
+    // working even after this relay loses its database.
+    const wasMissing = !findChannel(code);
+    const channel = claimChannel(code, body.name);
     touchMember(code, callsign);
     saveDb();
-    return sendJson(res, 200, { channel: { code: channel.code, name: channel.name } });
+    return sendJson(res, 200, { channel: { code: channel.code, name: channel.name }, claimed: wasMissing });
   }
 
   if (route === '/api/syncChannel') {
@@ -176,8 +198,11 @@ async function api(req, res, url) {
     const callsign = cleanStr(body.callsign, 1, 24);
     if (code.length < 4 || code.length > 12) return sendJson(res, 400, { error: 'Enter the 6-character channel code.' });
     if (!callsign) return sendJson(res, 400, { error: 'Enter your name first so people know who\'s talking.' });
-    const channel = findChannel(code);
-    if (!channel) return sendJson(res, 404, { error: 'This channel no longer exists.' });
+    // v1.3: same join-or-claim as joinChannel, so a phone that reopens
+    // the app and polls with its remembered code transparently gets its
+    // channel back (under the same code and remembered name) even if
+    // this relay restarted and lost its database.
+    const channel = claimChannel(code, body.name);
     touchMember(code, callsign);
     saveDb();
     const members = Object.values(db.members)
