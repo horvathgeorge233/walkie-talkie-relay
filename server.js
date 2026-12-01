@@ -1,14 +1,20 @@
 'use strict';
 /*
- * Walkie Talkie — standalone relay server.
- * Zero-dependency Node server (built-in http/fs only) so it can deploy
- * anywhere Node runs: Railway, Render, Fly.io, a home PC, etc.
+ * Walkie Talkie — standalone relay server (v1.2: LIVE push-to-talk).
+ * Node server (built-in http/fs + the `ws` package for WebSockets) so it
+ * can deploy anywhere Node runs: Railway, Render, Fly.io, a home PC, etc.
  *
- * This is a plain-Node re-implementation of the walkie-talkie space's
- * server actions (createChannel, joinChannel, syncChannel, setTalking,
- * sendText, sendVoice). Channels are joined with a shareable 6-character
- * code; members hold-to-talk and their voice clips relay to everyone on
- * the channel, with text messages as a backup.
+ * Channels are joined with a shareable 6-character code. Since v1.2,
+ * holding the talk button streams microphone audio LIVE over a WebSocket
+ * (/ws?code=…&callsign=…): the client sends small raw-PCM chunks while the
+ * button is held and the server forwards each chunk to the other channel
+ * members immediately, so they hear the voice while it is being spoken —
+ * like a real radio. When the button is released the server also saves
+ * the assembled audio as a normal voice transmission, so it shows up in
+ * the channel history and can be replayed. The original HTTP actions
+ * (createChannel, joinChannel, syncChannel, setTalking, sendText,
+ * sendVoice) are unchanged; sendVoice remains as a fallback for clients
+ * that cannot open a WebSocket.
  *
  * Storage: a single JSON file plus voice-clip files on disk. Set DATA_DIR
  * to a persistent volume/disk path on hosts that offer one; otherwise
@@ -18,6 +24,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -297,6 +304,120 @@ function serveStatic(req, res, url) {
   });
 }
 
+// ---------- Live streaming (v1.2, WebSocket) ----------
+// Protocol on /ws?code=CODE&callsign=NAME :
+//   client -> server (JSON text): {type:'talk-start', sampleRate}
+//                                 {type:'talk-end'}
+//   client -> server (binary):    raw PCM16 mono audio chunks, sent while
+//                                 the talk button is held.
+//   server -> others (JSON text): {type:'stream-start', sender, sampleRate}
+//                                 {type:'stream-end', sender}
+//                                 {type:'talking', callsign, talking}
+//   server -> others (binary):    each audio chunk, forwarded immediately.
+//   server -> sender (JSON text): {type:'talk-granted'} / {type:'talk-denied'}
+// The assembled audio is also saved as a voice transmission on talk-end so
+// it appears in the channel history (and syncChannel clients still work).
+const MAX_STREAM_BYTES = 16_000 * 2 * MAX_VOICE_MS / 1000; // PCM16 @16kHz for max duration
+const liveSockets = new Set(); // { ws, code, callsign, stream|null }
+
+function wsSend(client, obj) {
+  if (client.ws.readyState === 1) {
+    try { client.ws.send(JSON.stringify(obj)); } catch (e) { /* socket going away */ }
+  }
+}
+function broadcastToChannel(code, except, obj, binary) {
+  for (const client of liveSockets) {
+    if (client.code !== code || client === except) continue;
+    if (client.ws.readyState !== 1) continue;
+    try { client.ws.send(binary ? obj : JSON.stringify(obj)); } catch (e) { /* ignore */ }
+  }
+}
+function channelStreamOwner(code) {
+  for (const client of liveSockets) {
+    if (client.code === code && client.stream) return client;
+  }
+  return null;
+}
+function makeWav(pcm, sampleRate) {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0); header.writeUInt32LE(36 + pcm.length, 4); header.write('WAVE', 8);
+  header.write('fmt ', 12); header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22); header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28); header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34); header.write('data', 36); header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+function endStream(client, save) {
+  const stream = client.stream;
+  if (!stream) return;
+  client.stream = null;
+  const m = db.members[memberKey(client.code, client.callsign)];
+  if (m) m.talkingAt = null;
+  broadcastToChannel(client.code, client, { type: 'stream-end', sender: client.callsign });
+  broadcastToChannel(client.code, client, { type: 'talking', callsign: client.callsign, talking: false });
+  const durationMs = Date.now() - stream.startedAt;
+  const pcm = Buffer.concat(stream.chunks, stream.bytes);
+  if (save && pcm.length > 0 && durationMs >= 300 && durationMs <= MAX_VOICE_MS) {
+    try {
+      const fileName = `${Date.now()}-${crypto.randomInt(1e9)}.wav`;
+      const dir = path.join(VOICE_DIR, client.code);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, fileName), makeWav(pcm, stream.sampleRate));
+      db.transmissions.push({
+        id: db.nextTxId++, channelCode: client.code, sender: client.callsign, kind: 'voice',
+        text: null, voiceFile: fileName, mimeType: 'audio/wav', durationMs, createdAt: Date.now(),
+      });
+    } catch (e) { console.error('live clip save failed:', e.message); }
+  }
+  saveDb();
+}
+function handleWsMessage(client, data, isBinary) {
+  if (isBinary) {
+    const stream = client.stream;
+    if (!stream) return;
+    if (stream.bytes + data.length > MAX_STREAM_BYTES) return; // runaway guard
+    stream.chunks.push(data);
+    stream.bytes += data.length;
+    // The heart of live PTT: forward this chunk to everyone else NOW,
+    // while the sender is still holding the button.
+    broadcastToChannel(client.code, client, data, true);
+    return;
+  }
+  let msg = null;
+  try { msg = JSON.parse(data.toString('utf8')); } catch (e) { return; }
+  if (!msg || typeof msg.type !== 'string') return;
+  if (msg.type === 'talk-start') {
+    if (client.stream) return; // already transmitting
+    const owner = channelStreamOwner(client.code);
+    if (owner && owner !== client) {
+      wsSend(client, { type: 'talk-denied', sender: owner.callsign });
+      return;
+    }
+    const sampleRate = Number.isInteger(msg.sampleRate) && msg.sampleRate >= 8000 && msg.sampleRate <= 48000
+      ? msg.sampleRate : 16000;
+    client.stream = { sampleRate, chunks: [], bytes: 0, startedAt: Date.now() };
+    touchMember(client.code, client.callsign);
+    db.members[memberKey(client.code, client.callsign)].talkingAt = Date.now();
+    saveDb();
+    wsSend(client, { type: 'talk-granted' });
+    broadcastToChannel(client.code, client, { type: 'stream-start', sender: client.callsign, sampleRate });
+    broadcastToChannel(client.code, client, { type: 'talking', callsign: client.callsign, talking: true });
+  } else if (msg.type === 'talk-end') {
+    endStream(client, true);
+  }
+}
+
+const wss = new WebSocketServer({ noServer: true });
+wss.on('connection', (ws, req, client) => {
+  liveSockets.add(client);
+  ws.on('message', (data, isBinary) => handleWsMessage(client, data, isBinary));
+  const drop = () => { endStream(client, true); liveSockets.delete(client); };
+  ws.on('close', drop);
+  ws.on('error', drop);
+  wsSend(client, { type: 'hello', callsign: client.callsign, code: client.code });
+});
+
+// ---------- HTTP server ----------
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname.startsWith('/api/')) {
@@ -306,6 +427,20 @@ const server = http.createServer((req, res) => {
   } else {
     serveStatic(req, res, url);
   }
+});
+
+server.on('upgrade', (req, socket, head) => {
+  const url = new URL(req.url, 'http://localhost');
+  if (url.pathname !== '/ws') { socket.destroy(); return; }
+  const code = normalizeCode(url.searchParams.get('code'));
+  const callsign = cleanStr(url.searchParams.get('callsign'), 1, 24);
+  const channel = code.length >= 4 && code.length <= 12 ? findChannel(code) : null;
+  if (!channel || !callsign) { socket.destroy(); return; }
+  touchMember(code, callsign);
+  saveDb();
+  wss.handleUpgrade(req, socket, head, ws => {
+    wss.emit('connection', ws, req, { ws, code, callsign, stream: null });
+  });
 });
 
 if (require.main === module) {

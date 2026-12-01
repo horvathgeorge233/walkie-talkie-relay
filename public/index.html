@@ -87,8 +87,8 @@
   <div id="setup" class="radio">
     <div class="grille" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
     <div class="lcd">
-      <div class="small">Walkie Talkie</div>
-      <div class="big">Press. Talk. They hear you.</div>
+      <div class="small">Walkie Talkie · v1.2 · LIVE</div>
+      <div class="big">Press. Talk. They hear you — live.</div>
       <div class="sub">Works over the internet — no range limit.</div>
     </div>
 
@@ -118,7 +118,7 @@
 
     <div id="setup-error" class="alert hidden" role="alert"></div>
   </div>
-  <p class="foot" id="setup-foot">Everyone on a channel needs an internet connection. Voice travels through the channel server, so it works across town or across the country.</p>
+  <p class="foot" id="setup-foot">Everyone on a channel needs an internet connection. In v1.2 your voice streams live while you hold the button — just like the old push-to-talk phones, chirp and all.</p>
 
   <!-- ============================ RADIO ============================ -->
   <div id="radio" class="radio hidden">
@@ -285,17 +285,27 @@ function enterChannel(code, callsign){
     autoplay: load(LS.autoplay, true),
     mode: load(LS.mode, 'hold'),
     sending: false,
+    // v1.2 live streaming state
+    ws: null, wsOpen: false,
+    liveStarting: false, liveActive: false, onGrant: null, onDeny: null,
+    capCtx: null, capNodes: null, sendRate: 16000,
+    playCtx: null, playNextTime: 0, playRate: 16000, remoteStream: null,
+    toneCtx: null,
   };
   $('lcd-code').textContent = code;
   $('share-code').textContent = code;
   $('lcd-you').textContent = 'You: ' + callsign;
   updateModeBtn(); updateAutoplayBtn();
+  connectWs();
   syncNow();
   S.pollTimer = setInterval(syncNow, 1200);
 }
 function leaveChannel(){
   if(S){
     clearInterval(S.pollTimer);
+    if(S.ws){ try{ S.ws.close(); }catch(e){} S.ws = null; S.wsOpen = false; }
+    stopCaptureNodes();
+    if(S.playCtx){ try{ S.playCtx.close(); }catch(e){} S.playCtx = null; }
     if(S.stream) S.stream.getTracks().forEach(t => t.stop());
     if(S.talkingTimer) clearInterval(S.talkingTimer);
     if(S.elapsedTimer) clearInterval(S.elapsedTimer);
@@ -324,7 +334,9 @@ async function syncNow(){
 }
 
 function otherTalkingMember(){
-  if(!S || !S.data) return null;
+  if(!S) return null;
+  if(S.remoteStream && S.remoteStream !== S.callsign) return { callsign: S.remoteStream };
+  if(!S.data) return null;
   return S.data.members.find(m => m.talking && m.callsign !== S.callsign) || null;
 }
 
@@ -336,7 +348,7 @@ function renderRadio(data){
   const status = $('lcd-status');
   const other = otherTalkingMember();
   if(S.recording){
-    status.innerHTML = '<span class="dot red live"></span><span style="color:#f87171">ON AIR — ' + fmtDuration(S.elapsed) + '</span>';
+    status.innerHTML = '<span class="dot red live"></span><span style="color:#f87171">ON AIR · LIVE — ' + fmtDuration(S.elapsed) + '</span>';
   } else if(other){
     status.innerHTML = '<span class="dot green live"></span><span></span>';
     status.lastChild.textContent = other.callsign + ' is talking…';
@@ -420,6 +432,237 @@ function playTx(tx){
               .catch(() => { S.playingId = null; });
 }
 
+/* --------------------- Radio tones (v1.2, WebAudio) ---------------------
+ * The classic push-to-talk sounds, generated in code — no audio files.
+ * Nextel/Motorola style: a double-beep "chirp" when you get the floor,
+ * a short alert beep when someone else starts transmitting, a short beep
+ * when a transmission ends, and a low "bonk" when the channel is busy. */
+function ensureToneCtx(){
+  if(!S) return null;
+  if(!S.toneCtx){
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) return null;
+    try{ S.toneCtx = new AC(); }catch(e){ return null; }
+  }
+  if(S.toneCtx.state === 'suspended') S.toneCtx.resume().catch(() => {});
+  return S.toneCtx;
+}
+function playTone(freq, delaySec, durSec, type, vol){
+  const ctx = ensureToneCtx();
+  if(!ctx) return;
+  const t0 = ctx.currentTime + (delaySec || 0);
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type || 'sine';
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(vol || 0.15, t0 + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + durSec);
+  osc.connect(gain); gain.connect(ctx.destination);
+  osc.start(t0); osc.stop(t0 + durSec + 0.05);
+}
+function toneGoAhead(){ // the famous chirp-beep: two quick high beeps
+  playTone(1250, 0, 0.09, 'sine', 0.16);
+  playTone(1250, 0.14, 0.11, 'sine', 0.16);
+}
+function toneIncoming(){ // someone else started transmitting
+  playTone(950, 0, 0.12, 'sine', 0.13);
+}
+function toneEnd(){ // transmission ended
+  playTone(720, 0, 0.09, 'sine', 0.12);
+}
+function toneBonk(){ // channel busy / denied — low square buzz
+  playTone(185, 0, 0.22, 'square', 0.10);
+}
+// Any tap unlocks audio playback (browsers require a user gesture first).
+document.addEventListener('pointerdown', () => { ensureToneCtx(); ensurePlayCtx(); }, true);
+
+/* --------------------- Live streaming (v1.2, WebSocket) ---------------------
+ * While the talk button is held, mic audio is captured as raw PCM, cut
+ * into ~50ms chunks and streamed over the WebSocket. Receivers schedule
+ * each chunk into a WebAudio playback queue the moment it arrives, so
+ * they hear the voice WHILE the sender is still talking. */
+function connectWs(){
+  if(!S) return;
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = proto + '//' + location.host + '/ws?code=' + encodeURIComponent(S.code) +
+              '&callsign=' + encodeURIComponent(S.callsign);
+  let ws;
+  try{ ws = new WebSocket(url); }catch(e){ return; }
+  ws.binaryType = 'arraybuffer';
+  S.ws = ws;
+  ws.onopen = () => { if(S && S.ws === ws) S.wsOpen = true; };
+  ws.onclose = () => {
+    if(!S || S.ws !== ws) return;
+    S.wsOpen = false; S.ws = null;
+    // Reconnect while we are still on this channel.
+    setTimeout(() => { if(S && !S.ws) connectWs(); }, 2500);
+  };
+  ws.onerror = () => { try{ ws.close(); }catch(e){} };
+  ws.onmessage = ev => {
+    if(!S) return;
+    if(ev.data instanceof ArrayBuffer){ playLiveChunk(ev.data); return; }
+    let msg = null;
+    try{ msg = JSON.parse(ev.data); }catch(e){ return; }
+    if(!msg || !msg.type) return;
+    if(msg.type === 'talk-granted'){ if(S.onGrant) S.onGrant(); }
+    else if(msg.type === 'talk-denied'){ if(S.onDeny) S.onDeny(msg.sender); }
+    else if(msg.type === 'stream-start'){
+      S.remoteStream = msg.sender;
+      S.playRate = msg.sampleRate || 16000;
+      S.playNextTime = 0;
+      toneIncoming();
+      if(S.data) renderRadio(S.data); else updatePtt();
+    }
+    else if(msg.type === 'stream-end'){
+      if(S.remoteStream === msg.sender) S.remoteStream = null;
+      toneEnd();
+      if(S.data) renderRadio(S.data); else updatePtt();
+      syncNow();
+    }
+    else if(msg.type === 'talking'){
+      if(S.data) renderRadio(S.data);
+    }
+  };
+}
+function wsSendJson(obj){
+  if(S && S.ws && S.wsOpen){ try{ S.ws.send(JSON.stringify(obj)); return true; }catch(e){} }
+  return false;
+}
+function ensurePlayCtx(){
+  if(!S) return null;
+  if(!S.playCtx){
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) return null;
+    try{ S.playCtx = new AC(); }catch(e){ return null; }
+  }
+  if(S.playCtx.state === 'suspended') S.playCtx.resume().catch(() => {});
+  return S.playCtx;
+}
+function playLiveChunk(buf){
+  if(!S || !S.autoplay) return;
+  const ctx = ensurePlayCtx();
+  if(!ctx || ctx.state !== 'running') return; // audio not unlocked yet
+  const pcm = new Int16Array(buf);
+  if(pcm.length === 0) return;
+  const audioBuf = ctx.createBuffer(1, pcm.length, S.playRate || 16000);
+  const ch = audioBuf.getChannelData(0);
+  for(let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+  const src = ctx.createBufferSource();
+  src.buffer = audioBuf;
+  src.connect(ctx.destination);
+  const now = ctx.currentTime;
+  if(!S.playNextTime || S.playNextTime < now - 0.25) S.playNextTime = now + 0.12; // small jitter buffer
+  src.start(S.playNextTime);
+  S.playNextTime += audioBuf.duration;
+}
+function downsampleTo16k(float32, inRate){
+  const outRate = 16000;
+  if(inRate <= outRate) return { pcm: floatTo16(float32), rate: inRate };
+  const ratio = inRate / outRate;
+  const outLen = Math.floor(float32.length / ratio);
+  const out = new Int16Array(outLen);
+  for(let i = 0; i < outLen; i++){
+    const start = Math.floor(i * ratio), end = Math.floor((i + 1) * ratio);
+    let sum = 0, n = 0;
+    for(let j = start; j < end && j < float32.length; j++){ sum += float32[j]; n++; }
+    const v = n ? sum / n : 0;
+    out[i] = Math.max(-32768, Math.min(32767, Math.round(v * 32767)));
+  }
+  return { pcm: out, rate: outRate };
+}
+function floatTo16(float32){
+  const out = new Int16Array(float32.length);
+  for(let i = 0; i < float32.length; i++){
+    out[i] = Math.max(-32768, Math.min(32767, Math.round(float32[i] * 32767)));
+  }
+  return out;
+}
+function stopCaptureNodes(){
+  if(!S) return;
+  if(S.capNodes){
+    try{ S.capNodes.proc.disconnect(); }catch(e){}
+    try{ S.capNodes.src.disconnect(); }catch(e){}
+    S.capNodes = null;
+  }
+  if(S.capCtx){ try{ S.capCtx.close(); }catch(e){} S.capCtx = null; }
+  if(S.stream){ S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
+}
+async function startLive(){
+  // Mic first (also the permission prompt), then ask the server for the floor.
+  let stream;
+  try{ stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch(e){
+    S.liveStarting = false;
+    showMicError('Microphone is blocked. Allow microphone access for this app, or send a text transmission below.');
+    return;
+  }
+  if(!S){ stream.getTracks().forEach(t => t.stop()); return; }
+  S.stream = stream;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  let capCtx;
+  try{ capCtx = new AC(); }catch(e){ capCtx = null; }
+  if(!capCtx){
+    S.liveStarting = false;
+    stream.getTracks().forEach(t => t.stop()); S.stream = null;
+    startLegacyRecording();
+    return;
+  }
+  S.capCtx = capCtx;
+  if(capCtx.state === 'suspended'){ try{ await capCtx.resume(); }catch(e){} }
+  S.sendRate = capCtx.sampleRate > 16000 ? 16000 : capCtx.sampleRate;
+
+  const granted = await new Promise(resolve => {
+    let done = false;
+    const finish = v => { if(!done){ done = true; S.onGrant = null; S.onDeny = null; resolve(v); } };
+    S.onGrant = () => finish(true);
+    S.onDeny = () => finish(false);
+    if(!wsSendJson({ type: 'talk-start', sampleRate: S.sendRate })) finish(false);
+    setTimeout(() => finish(false), 2500);
+  });
+  S.liveStarting = false;
+  if(!S){ stopCaptureNodes(); return; }
+  if(!granted){
+    // Channel busy (or the relay did not answer) — bonk, like a real radio.
+    toneBonk();
+    showNotice('Channel is busy — wait for it to clear, then try again.');
+    stopCaptureNodes();
+    updatePtt();
+    return;
+  }
+  // Floor is ours: chirp-beep, then start streaming.
+  toneGoAhead();
+  const src = capCtx.createMediaStreamSource(stream);
+  const proc = capCtx.createScriptProcessor(2048, 1, 1);
+  proc.onaudioprocess = ev => {
+    if(!S || !S.liveActive) return;
+    const input = ev.inputBuffer.getChannelData(0);
+    const { pcm } = downsampleTo16k(input, capCtx.sampleRate);
+    if(S.ws && S.wsOpen){ try{ S.ws.send(pcm.buffer); }catch(e){} }
+  };
+  src.connect(proc);
+  proc.connect(capCtx.destination); // required for the processor to run; it outputs silence-free passthrough at zero gain path
+  S.capNodes = { src, proc };
+  S.liveActive = true;
+  S.recording = true;
+  S.startAt = Date.now();
+  S.elapsed = 0;
+  S.elapsedTimer = setInterval(() => { S.elapsed = Date.now() - S.startAt; if(S.data) renderRadio(S.data); }, 200);
+  updatePtt();
+}
+function stopLive(){
+  if(!S) return;
+  const wasActive = S.liveActive;
+  S.liveActive = false;
+  S.liveStarting = false;
+  S.onGrant = null; S.onDeny = null;
+  stopCaptureNodes();
+  if(wasActive) wsSendJson({ type: 'talk-end' });
+  if(S.elapsedTimer){ clearInterval(S.elapsedTimer); S.elapsedTimer = null; }
+  S.recording = false;
+  updatePtt();
+}
+
 /* --------------------------- Push to talk --------------------------- */
 function pickMime(){
   const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
@@ -434,6 +677,30 @@ async function setTalking(talking){
 }
 
 async function startRecording(){
+  if(!S || S.recording || S.sending || S.liveStarting) return;
+  const other = otherTalkingMember();
+  if(other){ toneBonk(); showNotice(other.callsign + ' is talking — wait for the channel to clear.'); return; }
+  showMicError(null); showNotice(null);
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    showMicError("This device can't record audio here. You can still send text transmissions below.");
+    return;
+  }
+  // v1.2: live streaming over WebSocket when connected; otherwise fall
+  // back to the original record-a-clip-and-send flow.
+  if(S.wsOpen && (window.AudioContext || window.webkitAudioContext)){
+    S.liveStarting = true;
+    startLive();
+    return;
+  }
+  startLegacyRecording();
+}
+function stopRecording(){
+  if(!S) return;
+  if(S.liveActive || S.liveStarting){ stopLive(); return; }
+  if(S.recorder && S.recorder.state !== 'inactive') S.recorder.stop();
+}
+
+async function startLegacyRecording(){
   if(!S || S.recording || S.sending) return;
   const other = otherTalkingMember();
   if(other){ showNotice(other.callsign + ' is talking — wait for the channel to clear.'); return; }
@@ -489,9 +756,6 @@ async function startRecording(){
   S.elapsedTimer = setInterval(() => { S.elapsed = Date.now() - S.startAt; if(S.data) renderRadio(S.data); }, 200);
   updatePtt();
 }
-function stopRecording(){
-  if(S && S.recorder && S.recorder.state !== 'inactive') S.recorder.stop();
-}
 
 function updatePtt(){
   if(!S) return;
@@ -502,7 +766,9 @@ function updatePtt(){
   btn.setAttribute('aria-pressed', S.recording ? 'true' : 'false');
   title.textContent = S.recording ? 'TALKING…' : busy ? 'CHANNEL BUSY' : 'HOLD TO TALK';
   sub.textContent = S.recording
-    ? (S.mode === 'hold' ? 'Release to send' : 'Tap again to send')
+    ? (S.liveActive
+        ? (S.mode === 'hold' ? 'Release to stop — they hear you live' : 'Tap again to stop')
+        : (S.mode === 'hold' ? 'Release to send' : 'Tap again to send'))
     : S.sending ? 'Sending…'
     : (S.mode === 'hold' ? 'Press and hold while you talk' : 'Tap once to talk, tap again to send');
 }
